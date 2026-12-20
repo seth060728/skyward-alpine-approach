@@ -131,36 +131,71 @@
     varying vec3 vColor;
     uniform vec3 uCamPos;
     uniform vec3 uSunDir;
+    uniform vec3 uRwyCenter;
+    uniform vec2 uRwyDir;
+    uniform vec2 uRwyRight;
     uniform float uSpecular;
     uniform float uIsTerrain;
 
-    float hash(vec2 p) {
-      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+    vec2 hash22(vec2 p) {
+      vec2 q = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+      return fract(sin(q) * 43758.5453);
     }
-    float tNoise(vec2 p) {
+
+    // Smooth isotropic 2D gradient noise (eliminates boxy value-noise mud on slopes).
+    float gNoise(vec2 p) {
       vec2 i = floor(p);
       vec2 f = fract(p);
-      f = f * f * (3.0 - 2.0 * f);
-      return mix(
-        mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
-        f.y
-      );
+      vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+      float a = dot(hash22(i + vec2(0.0, 0.0)) * 2.0 - 1.0, f - vec2(0.0, 0.0));
+      float b = dot(hash22(i + vec2(1.0, 0.0)) * 2.0 - 1.0, f - vec2(1.0, 0.0));
+      float c = dot(hash22(i + vec2(0.0, 1.0)) * 2.0 - 1.0, f - vec2(0.0, 1.0));
+      float d = dot(hash22(i + vec2(1.0, 1.0)) * 2.0 - 1.0, f - vec2(1.0, 1.0));
+      return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 0.72 + 0.5;
     }
+
     float tFbm(vec2 p) {
       float v = 0.0;
       float a = 0.5;
       for (int i = 0; i < 3; i++) {
-        v += a * tNoise(p);
-        p = p * 2.11 + vec2(11.7, 5.3);
+        v += a * gNoise(p);
+        p = p * 2.07 + vec2(11.7, 5.3);
         a *= 0.5;
       }
-      return v;
+      return v / 0.875;
     }
-    // Triplanar world-space noise eliminates vertical mud-stretching on steep canyon cliffs.
+
+    // Fast 2x2 Worley/Voronoi cellular rock fracture: returns (edgeF2minusF1, cellTone, facetTiltX, facetTiltY).
+    vec4 cellRock(vec2 p) {
+      vec2 n = floor(p);
+      vec2 f = fract(p);
+      float d1 = 8.0;
+      float d2 = 8.0;
+      vec2 bestHash = vec2(0.5);
+      for (int j = 0; j <= 1; j++) {
+        for (int i = 0; i <= 1; i++) {
+          vec2 g = vec2(float(i), float(j));
+          vec2 o = hash22(n + g) * 0.78 + 0.11;
+          vec2 r = g + o - f;
+          float d = dot(r, r);
+          if (d < d1) {
+            d2 = d1;
+            d1 = d;
+            bestHash = o;
+          } else if (d < d2) {
+            d2 = d;
+          }
+        }
+      }
+      float edge = sqrt(d2) - sqrt(d1);
+      return vec4(edge, bestHash.x, (bestHash.x - 0.5) * 2.0, (bestHash.y - 0.5) * 2.0);
+    }
+
+    // Triplanar world-space noise eliminates vertical stretching on sheer alpine walls.
     float triNoise(vec3 p, vec3 w, float freq) {
-      return tNoise(p.zy * freq) * w.x + tNoise(p.xz * freq) * w.y + tNoise(p.xy * freq) * w.z;
+      return gNoise(p.zy * freq) * w.x + gNoise(p.xz * freq) * w.y + gNoise(p.xy * freq) * w.z;
     }
+
     vec3 acesTone(vec3 x) {
       return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
     }
@@ -176,154 +211,182 @@
       float cavityAO = 1.0;
       float ridgeBoost = 0.5;
       float snowAmt = 0.0;
-      float rockMask = 0.0;
+      float wetShore = 0.0;
 
-      // Per-pixel 3D rock strata, tectonic fault offsets, vertical cliff fractures, slope vegetation, and snow line.
+      // Per-pixel dipping rock bedding, Voronoi granite fractures, eroded couloir snow, talus scree, and vegetation.
       if (uIsTerrain > 0.5) {
         vec3 p = vWorldPos;
         vec2 wp = p.xz;
         ridgeBoost = vColor.r;
-        float islandMask = vColor.g;
+        float erosionSig = vColor.g;
         cavityAO = vColor.b;
 
-        vec3 tw = abs(geoN);
+        // Analytic RWY 07 island terrace mask (exact match to terrain builder, freeing vertex G for erosion).
+        vec2 rRel = wp - uRwyCenter.xz;
+        float rAlong = dot(rRel, uRwyDir);
+        float rAcross = dot(rRel, uRwyRight);
+        float islandMask = (1.0 - smoothstep(292.0, 344.0, abs(rAlong))) *
+          (1.0 - smoothstep(76.0, 108.0, abs(rAcross - 12.0))) *
+          smoothstep(10.8, 13.3, p.y) * (1.0 - smoothstep(15.2, 18.2, p.y));
+
+        vec3 tw = pow(abs(geoN), vec3(2.0));
         tw = tw / (tw.x + tw.y + tw.z + 0.001);
 
-        float detailFade = 1.0 - smoothstep(420.0, 2600.0, dist);
-        float nCoarse = tFbm(wp * 0.0085 + vec2(1.4, -2.1));
-        float triMed = triNoise(p, tw, 0.038);
-        float triFine = triNoise(p + vec3(7.3, -4.1, 2.9), tw, 0.125);
-        float triMicro = triNoise(p - vec3(3.1, 8.7, 5.4), tw, 0.31) * detailFade;
+        // Smooth distance-based detail attenuation eliminates far-cliff aliasing/moire.
+        float midFade = 1.0 - smoothstep(550.0, 2900.0, dist);
+        float nearFade = 1.0 - smoothstep(180.0, 1150.0, dist);
 
-        // Geological fault blocks shift horizontal strata vertically across cliff faces.
-        float faultField = tNoise(wp * 0.0042 + vec2(3.7, -1.9));
-        float faultStep = floor(faultField * 5.0) * 7.2 + smoothstep(0.42, 0.58, fract(faultField * 5.0)) * 5.4;
-        float strataCoord = (p.y + faultStep + nCoarse * 20.0) * 0.135;
-        float s1 = fract(strataCoord);
-        float s2 = fract(strataCoord * 2.85 + triMed * 0.45);
-        float strataShelf = smoothstep(0.0, 0.15, s1) * (1.0 - smoothstep(0.76, 0.96, s1));
-        float strataBand = strataShelf * 0.65 + smoothstep(0.08, 0.45, s2) * 0.35;
+        float nCoarse = tFbm(wp * 0.0072 + vec2(1.4, -2.1));
+        float nWarp = tFbm(wp * 0.0034 - vec2(4.2, 1.9));
+        float triMed = triNoise(p, tw, 0.032);
+        float triFine = triNoise(p + vec3(7.3, -4.1, 2.9), tw, 0.11) * (0.35 + 0.65 * midFade);
+        float triMicro = triNoise(p - vec3(3.1, 8.7, 5.4), tw, 0.28) * nearFade;
 
-        // Vertical basalt fractures & eroded joint cracks running down cliff faces.
-        float hAxisA = p.x * 0.74 + p.z * 0.67;
-        float hAxisB = -p.x * 0.67 + p.z * 0.74;
-        float crA = 1.0 - abs(tNoise(vec2(hAxisA * 0.052 + nCoarse * 1.4, p.y * 0.013)) * 2.0 - 1.0);
-        float crB = 1.0 - abs(tNoise(vec2(hAxisB * 0.068 - nCoarse * 1.2, p.y * 0.017 + 3.1)) * 2.0 - 1.0);
-        float cracks = pow(max(crA, crB), 4.8) * (0.45 + 0.55 * detailFade);
+        // Gently dipping geological bedding planes (tilted across X/Z + warped so they never form flat contour rings).
+        float dipY = p.y * 0.078 + p.x * 0.011 - p.z * 0.009 + (nWarp - 0.5) * 4.8 + (nCoarse - 0.5) * 1.4;
+        float strataWave = sin(dipY * 6.28318) * 0.5 + 0.5;
+        float strataSub = sin(dipY * 15.5 + triMed * 2.2) * 0.5 + 0.5;
+        float strataBand = mix(0.5, strataWave * 0.68 + strataSub * 0.32, 0.30 + 0.70 * midFade);
 
-        // 3D micro-normal perturbation: horizontal strata ledges catch sunlight on top & cast shadow below.
-        rockMask = smoothstep(0.84, 0.46, geoN.y);
-        float ledgeSlope = (smoothstep(0.68, 0.94, s1) - smoothstep(0.02, 0.20, s1)) * 0.44 +
-                           (smoothstep(0.72, 0.95, s2) - 0.5) * 0.18;
-        float eps = 1.8;
-        float bx = triNoise(p + vec3(eps, 0.0, 0.0), tw, 0.052) - triNoise(p - vec3(eps, 0.0, 0.0), tw, 0.052);
-        float bz = triNoise(p + vec3(0.0, 0.0, eps), tw, 0.052) - triNoise(p - vec3(0.0, 0.0, eps), tw, 0.052);
-        float crackGrad = (crA - crB) * cracks * 0.38;
-        float bumpAmt = (0.14 + rockMask * 0.46) * (0.35 + 0.65 * detailFade);
-        vec3 perturb = vec3(bx * 1.35 + crackGrad, ledgeSlope * rockMask * 0.85, bz * 1.35 - crackGrad) * bumpAmt;
-        N = normalize(geoN + perturb);
+        // Blended 2-plane triplanar Worley/Voronoi granite blocks & fracture joints (zero axis-switch seams).
+        float wallBlend = smoothstep(0.28, 0.72, tw.x / (tw.x + tw.z + 0.001));
+        vec4 cBigX = cellRock(vec2(p.z, p.y * 1.15) * 0.048 + vec2(nCoarse * 1.5, dipY * 0.16));
+        vec4 cBigZ = cellRock(vec2(p.x, p.y * 1.15) * 0.048 + vec2(-nCoarse * 1.5, dipY * 0.16));
+        vec4 cellBig = mix(cBigZ, cBigX, wallBlend);
+        vec4 cSmX = cellRock(vec2(p.z, p.y * 1.15) * 0.145 + vec2(-nCoarse * 1.1, dipY * 0.38));
+        vec4 cSmZ = cellRock(vec2(p.x, p.y * 1.15) * 0.145 + vec2(nCoarse * 1.1, dipY * 0.38));
+        vec4 cellSmall = mix(cSmZ, cSmX, wallBlend);
+        float crackBig = (1.0 - smoothstep(0.015, 0.19, cellBig.x)) * (0.42 + 0.58 * midFade);
+        float crackSmall = (1.0 - smoothstep(0.015, 0.20, cellSmall.x)) * (0.25 + 0.75 * nearFade);
+        float cracks = clamp(crackBig * 0.85 + crackSmall * 0.52, 0.0, 1.0);
 
-        // Effective slope blends geometric slope with perturbed strata ledges so snow catches on horizontal shelves.
-        float effNy = mix(geoN.y, N.y, 0.44);
+        // Chiseled matte granite micro-normal perturbation (crisp fractured facets break smooth vertex shading).
+        float rockMask = smoothstep(0.84, 0.48, geoN.y);
+        float eps = 1.6;
+        float bx = triNoise(p + vec3(eps, 0.0, 0.0), tw, 0.055) - triNoise(p - vec3(eps, 0.0, 0.0), tw, 0.055);
+        float bz = triNoise(p + vec3(0.0, 0.0, eps), tw, 0.055) - triNoise(p - vec3(0.0, 0.0, eps), tw, 0.055);
+        float ledgeTilt = cos(dipY * 6.28318) * 0.28 * midFade;
+        vec3 facetTilt = vec3(
+          cellBig.z * 0.58 + cellSmall.z * 0.36 * nearFade,
+          cellBig.w * 0.32 + ledgeTilt,
+          -cellBig.z * 0.50 + cellSmall.w * 0.36 * nearFade
+        );
+        float bumpScale = (0.16 + rockMask * 0.68) * (0.38 + 0.62 * midFade);
+        N = normalize(geoN + (vec3(bx * 1.65, ledgeTilt * 0.42, bz * 1.65) + facetTilt * rockMask * 0.88) * bumpScale);
 
-        // Steep alpine rock palette: cool slate-basalt + weathered granite + selective mineral strata seams.
-        vec3 darkBasalt = vec3(0.10, 0.12, 0.19);
-        vec3 midGranite = vec3(0.24, 0.27, 0.34);
-        vec3 warmStrata = vec3(0.40, 0.33, 0.28);
-        vec3 rockCol = mix(darkBasalt, midGranite, strataBand * 0.68 + triMed * 0.32);
-        float ochreBand = smoothstep(0.70, 0.92, sin(strataCoord * 4.2 + faultField * 6.0) * 0.5 + 0.5);
-        rockCol = mix(rockCol, warmStrata, ochreBand * 0.22 * (0.4 + 0.6 * triFine));
-        rockCol *= 0.80 + 0.36 * triFine + 0.16 * (triMicro - 0.5);
-        rockCol *= 1.0 - cracks * 0.56;
+        float effNy = mix(geoN.y, N.y, 0.40);
 
-        // Gentle/mid slopes: dappled boreal conifer carpet & alpine heather/scree.
-        float canopyClump = tNoise(wp * 0.088 + vec2(nCoarse * 2.0, -nCoarse * 1.5));
-        vec3 spruceDark = vec3(0.055, 0.145, 0.115);
-        vec3 pineMid = vec3(0.115, 0.25, 0.15);
-        vec3 mossSun = vec3(0.24, 0.33, 0.155);
-        vec3 forestCol = mix(spruceDark, pineMid, canopyClump * 0.65 + triMed * 0.35);
-        forestCol = mix(forestCol, mossSun, smoothstep(0.52, 0.86, nCoarse) * 0.58);
-        forestCol *= 0.82 + 0.34 * triFine;
+        // Dry matte alpine granite & weathered slate palette (high tonal variance per cellular block, deep dark cracks).
+        vec3 darkSlate = vec3(0.11, 0.13, 0.185);
+        vec3 midGranite = vec3(0.25, 0.27, 0.32);
+        vec3 paleGneiss = vec3(0.41, 0.385, 0.36);
+        vec3 ochreSeam = vec3(0.46, 0.35, 0.26);
+        vec3 rockCol = mix(darkSlate, midGranite, clamp(strataBand * 0.46 + cellBig.y * 0.38 + triMed * 0.26, 0.0, 1.0));
+        rockCol = mix(rockCol, paleGneiss, smoothstep(0.54, 0.86, ridgeBoost) * 0.42 + smoothstep(0.68, 0.92, cellSmall.y) * 0.18 * nearFade);
+        rockCol = mix(rockCol, ochreSeam, smoothstep(0.68, 0.90, strataWave) * 0.24 * (0.4 + 0.6 * triFine));
+        rockCol *= 0.76 + 0.38 * triFine + 0.20 * (triMicro - 0.5);
+        rockCol *= 1.0 - cracks * 0.64;
 
-        // High-altitude rocky scree transition above treeline (y = 66..106m).
-        float screeMix = smoothstep(64.0 + nCoarse * 20.0, 104.0 + nCoarse * 16.0, p.y);
-        vec3 screeCol = mix(vec3(0.22, 0.24, 0.30), vec3(0.36, 0.36, 0.40), triMed);
+        // Deposited alluvial talus & scree aprons fanning below steep cliffs (driven by hydraulic erosion deposit signal).
+        float talusSig = smoothstep(0.53, 0.78, erosionSig) * smoothstep(0.36, 0.72, geoN.y);
+        float highScree = smoothstep(64.0 + nCoarse * 18.0, 102.0 + nCoarse * 16.0, p.y);
+        float screeMix = clamp(max(talusSig * 0.82, highScree), 0.0, 1.0);
+        vec3 screeCol = mix(vec3(0.20, 0.215, 0.26), vec3(0.37, 0.355, 0.35), triFine * 0.65 + cellSmall.y * 0.35);
+        screeCol *= 0.86 + 0.26 * (triMicro - 0.5);
+
+        // Layered boreal vegetation: dark spruce canopy-floor -> mid emerald pine -> warm subalpine heather meadow.
+        float groveDapple = gNoise(wp * 0.075 + vec2(nCoarse * 2.4, -nCoarse * 1.8));
+        vec3 spruceFloor = vec3(0.048, 0.125, 0.098);
+        vec3 pineMid = vec3(0.105, 0.225, 0.135);
+        vec3 heatherAmber = vec3(0.25, 0.29, 0.145);
+        vec3 forestCol = mix(spruceFloor, pineMid, groveDapple * 0.60 + triMed * 0.40);
+        float subAlpine = smoothstep(46.0, 82.0, p.y) * smoothstep(0.42, 0.76, nCoarse);
+        forestCol = mix(forestCol, heatherAmber, subAlpine * 0.65);
+        forestCol *= 0.80 + 0.36 * triFine;
+
         vec3 vegCol = mix(forestCol, screeCol, screeMix);
 
-        // Slope-based rock vs vegetation blend (steep cliffs stay jagged exposed rock).
-        float cliffMix = smoothstep(0.76, 0.48, effNy + (triMed - 0.5) * 0.12);
+        // Slope + erosion-aware rock vs vegetation blend (carved gullies expose dark bedrock ribs).
+        float carvedBedrock = smoothstep(0.46, 0.26, erosionSig) * 0.22;
+        float cliffMix = smoothstep(0.79, 0.53, effNy + (triMed - 0.5) * 0.10 - carvedBedrock);
         vec3 slopeCol = mix(vegCol, rockCol, cliffMix);
 
-        // Mottled snow line: snow settles on upper ridges, ledges & gullies while steep rock ribs break through.
-        float gullySnowBias = (0.5 - ridgeBoost) * 44.0;
-        float snowLineAlt = 76.0 + nCoarse * 36.0 - gullySnowBias;
-        float snowSlope = smoothstep(0.42, 0.68, effNy + (triMed - 0.48) * 0.20);
-        float snowBand = smoothstep(snowLineAlt - 18.0, snowLineAlt + 30.0, p.y) * snowSlope;
-        float summitSnow = smoothstep(134.0 + nCoarse * 24.0, 198.0, p.y) * smoothstep(0.30, 0.56, effNy);
-        snowAmt = clamp(max(snowBand, summitSnow) * (0.72 + 0.42 * triFine), 0.0, 1.0);
-        // Dust upper horizontal strata ledges with crisp snow streaks.
-        float ledgeSnow = smoothstep(82.0, 148.0, p.y) * smoothstep(0.62, 0.88, s1) * smoothstep(0.28, 0.56, geoN.y) * 0.62;
-        snowAmt = clamp(max(snowAmt, ledgeSnow), 0.0, 1.0);
-        vec3 snowCol = mix(vec3(0.78, 0.86, 0.98), vec3(1.0, 0.97, 0.92), triMed * 0.55 + ridgeBoost * 0.45);
+        // Alpine snow distribution: collects in high eroded couloirs, ridges & bedding ledges while dark ribs break through.
+        float inCouloir = clamp((0.50 - erosionSig) * 2.2 + (0.50 - ridgeBoost) * 1.4, 0.0, 1.0);
+        float snowLineAlt = 80.0 + nCoarse * 32.0 - inCouloir * 34.0;
+        float snowSlope = smoothstep(0.40, 0.66, effNy + (triMed - 0.50) * 0.18 + inCouloir * 0.14);
+        float snowBand = smoothstep(snowLineAlt - 16.0, snowLineAlt + 28.0, p.y) * snowSlope;
+        float summitSnow = smoothstep(138.0 + nCoarse * 22.0, 204.0, p.y) * smoothstep(0.28, 0.56, effNy);
+        float ledgeSnow = smoothstep(86.0, 148.0, p.y) * smoothstep(0.60, 0.88, strataWave) * smoothstep(0.26, 0.54, geoN.y) * 0.55;
+        snowAmt = clamp(max(max(snowBand, summitSnow), ledgeSnow) * (0.76 + 0.34 * triFine), 0.0, 1.0);
+        vec3 snowCol = mix(vec3(0.76, 0.84, 0.96), vec3(1.0, 0.96, 0.90), triMed * 0.50 + ridgeBoost * 0.50);
         slopeCol = mix(slopeCol, snowCol, snowAmt);
 
-        // Wet dark coastal basalt near water level (y < 4.5m); organic foam is handled by water shader.
-        float wetShore = 1.0 - smoothstep(0.6, 5.2, p.y + (triMed - 0.5) * 2.2);
-        vec3 wetRock = mix(vec3(0.10, 0.12, 0.16), vec3(0.24, 0.24, 0.23), smoothstep(0.68, 0.92, geoN.y));
-        slopeCol = mix(slopeCol, wetRock, wetShore * 0.82);
+        // Coastal rocky bluff & wet basalt collar right above fjord water (y = 0..4.5m) with readable shadow structure.
+        wetShore = 1.0 - smoothstep(0.4, 4.4, p.y + (triMed - 0.5) * 1.6);
+        vec3 wetBasalt = mix(vec3(0.11, 0.13, 0.17), vec3(0.25, 0.255, 0.26), smoothstep(0.56, 0.88, geoN.y) * 0.65 + cellBig.y * 0.35);
+        slopeCol = mix(slopeCol, wetBasalt, wetShore * 0.76);
 
-        // Textured coastal alpine meadow & rocky turf around the runway island.
-        float turfPatch = tNoise(wp * 0.055 + vec2(3.1, -1.7));
-        vec3 meadowCol = mix(vec3(0.15, 0.28, 0.16), vec3(0.29, 0.40, 0.20), turfPatch * 0.62 + triFine * 0.38);
-        meadowCol = mix(meadowCol, vec3(0.30, 0.29, 0.26), smoothstep(0.72, 0.92, triMed) * 0.32);
-        baseCol = mix(slopeCol, meadowCol, islandMask);
+        // Bright, textured alpine coastal meadow & rocky gravel border on RWY 07 island (readable even in low sun).
+        float turfCoarse = tFbm(wp * 0.022 + vec2(2.8, -1.5));
+        float turfFine = gNoise(wp * 0.13 + vec2(-3.1, 4.7));
+        vec3 turfDark = vec3(0.165, 0.285, 0.165);
+        vec3 turfMid = vec3(0.275, 0.39, 0.20);
+        vec3 turfDry = vec3(0.38, 0.39, 0.23);
+        vec3 meadowCol = mix(turfDark, turfMid, turfCoarse * 0.62 + turfFine * 0.38);
+        meadowCol = mix(meadowCol, turfDry, smoothstep(0.52, 0.82, turfCoarse) * 0.48);
+        // Natural feathered gravel shoulder transition next to RWY 07 deck & rocky bluff rim.
+        float rwyShoulder = (1.0 - smoothstep(278.0, 326.0, abs(rAlong))) * (1.0 - smoothstep(20.0, 52.0, abs(rAcross)));
+        float edgeRock = smoothstep(72.0, 102.0, abs(rAcross - 12.0)) + smoothstep(285.0, 336.0, abs(rAlong));
+        meadowCol = mix(meadowCol, vec3(0.30, 0.31, 0.30), clamp(rwyShoulder * (0.36 + 0.24 * turfFine) + edgeRock * 0.42, 0.0, 0.72));
+        meadowCol *= 0.84 + 0.30 * (triMicro - 0.5);
+        // Extend textured meadow/bluff slightly down the island embankment so western shoreline reads cleanly in Approach view.
+        float bluffMask = (1.0 - smoothstep(298.0, 355.0, abs(rAlong))) * (1.0 - smoothstep(82.0, 118.0, abs(rAcross - 12.0))) * smoothstep(2.5, 11.5, p.y) * (1.0 - islandMask);
+        vec3 bluffRock = mix(vec3(0.22, 0.24, 0.28), vec3(0.34, 0.33, 0.30), cellBig.y * 0.55 + strataBand * 0.45) * (1.0 - cracks * 0.42);
+        baseCol = mix(slopeCol, bluffRock, bluffMask * 0.78);
+        baseCol = mix(baseCol, meadowCol, islandMask);
 
-        // Ridge-line sharpening: bright exposed wind-scoured crests & deep valley crevices.
-        float ridgeHi = smoothstep(0.54, 0.86, ridgeBoost);
-        baseCol *= 0.88 + ridgeHi * 0.22;
-        cavityAO *= 1.0 - cracks * 0.34;
+        // Ridge-line sharpening + deep fracture/crevice AO contrast.
+        float ridgeHi = smoothstep(0.54, 0.88, ridgeBoost);
+        baseCol *= 0.86 + ridgeHi * 0.24;
+        cavityAO *= 1.0 - cracks * 0.44;
       }
 
-      // High-contrast golden-hour directional sunlight (warm gold) vs cool violet-indigo shadow faces.
+      // High-contrast golden-hour directional sunlight (warm amber-gold) vs cool alpine indigo shadow bounce.
       float ndl = max(dot(N, L), 0.0);
-      vec3 sunCol = vec3(1.56, 0.98, 0.48);
-      vec3 coolShadow = mix(vec3(0.11, 0.12, 0.32), vec3(0.28, 0.31, 0.58), N.y * 0.5 + 0.5);
-      vec3 warmBounce = vec3(0.22, 0.14, 0.11) * max(dot(N, vec3(-L.x, 0.22, -L.z)), 0.0) * 0.30;
-      float shadowLift = uIsTerrain > 0.5 ? (0.74 + snowAmt * 0.32) : 1.12;
-      vec3 lit = baseCol * (coolShadow * cavityAO * shadowLift + warmBounce + sunCol * ndl * (0.95 + ridgeBoost * 0.24));
+      vec3 sunCol = vec3(1.62, 1.02, 0.50);
+      vec3 coolShadow = mix(vec3(0.11, 0.135, 0.30), vec3(0.29, 0.33, 0.56), N.y * 0.5 + 0.5);
+      vec3 warmBounce = vec3(0.22, 0.15, 0.11) * max(dot(N, vec3(-L.x, 0.28, -L.z)), 0.0) * 0.34;
+      float shadowLift = uIsTerrain > 0.5 ? (0.78 + snowAmt * 0.30) : 1.12;
+      vec3 lit = baseCol * (coolShadow * cavityAO * shadowLift + warmBounce + sunCol * ndl * (0.96 + ridgeBoost * 0.20));
 
-      // Specular highlights: metallic aircraft glint, icy snow sparkle, and subtle wet coastal sheen.
+      // Strictly matte dry rock (zero plastic sheen, zero rock rim light); specular only on aircraft metal & wet shore.
       vec3 H = normalize(L + V);
       float ndh = max(dot(N, H), 0.0);
-      float specPow = uSpecular > 0.5 ? 38.0 : (snowAmt > 0.4 ? 26.0 : 20.0);
-      float specAmt = uSpecular > 0.5 ? 0.62 : (uIsTerrain > 0.5 ? (snowAmt * 0.28 + (1.0 - smoothstep(0.5, 4.0, vWorldPos.y)) * 0.22 + rockMask * 0.05) : 0.08);
+      float specPow = uSpecular > 0.5 ? 40.0 : (snowAmt > 0.45 ? 88.0 : 32.0);
+      float specAmt = uSpecular > 0.5 ? 0.62 : (uIsTerrain > 0.5 ? (snowAmt * 0.07 + wetShore * 0.16) : 0.04);
       lit += sunCol * pow(ndh, specPow) * specAmt;
       if (uSpecular > 0.5) {
         float rim = pow(1.0 - max(dot(N, V), 0.0), 2.4);
         lit += vec3(1.0, 0.78, 0.48) * rim * 0.48;
-      } else if (uIsTerrain > 0.5) {
-        // Warm golden grazing rim along sunlit ridge silhouettes.
-        float rim = pow(1.0 - max(dot(N, V), 0.0), 3.2) * smoothstep(0.15, 0.8, ndl) * smoothstep(0.5, 0.85, ridgeBoost);
-        lit += vec3(1.0, 0.72, 0.40) * rim * 0.22;
       }
 
-      // Layered atmospheric fog: low golden-lavender fjord valley mist + distant mountain silhouette haze.
+      // Horizon-matched exponential atmospheric haze + low golden-lavender fjord valley mist.
       float sunAlign = pow(max(dot(-V, L), 0.0), 2.4);
-      vec3 fogCool = vec3(0.32, 0.34, 0.55);
-      vec3 fogWarm = vec3(0.98, 0.60, 0.30);
+      vec3 fogCool = vec3(0.30, 0.33, 0.54);
+      vec3 fogWarm = vec3(0.98, 0.58, 0.28);
       vec3 fogCol = mix(fogCool, fogWarm, sunAlign * 0.84);
 
-      float baseDens = uIsTerrain > 0.5 ? 0.00038 : 0.00024;
+      float baseDens = uIsTerrain > 0.5 ? 0.00037 : 0.00024;
       float distFog = 1.0 - exp(-dist * baseDens);
-      // Low valley mist hugs canyon bottoms (y < 90m) while mountain crests pierce cleanly above.
-      float heightFactor = exp(-max(vWorldPos.y, 0.0) * 0.0115);
-      float valleyMist = (1.0 - exp(-dist * 0.00046)) * heightFactor * (uIsTerrain > 0.5 ? 0.54 : 0.24);
-      float totalFog = clamp(max(distFog * mix(1.0, 0.72, clamp(vWorldPos.y / 380.0, 0.0, 1.0)), valleyMist), 0.0, 0.90);
+      float heightFactor = exp(-max(vWorldPos.y, 0.0) * 0.012);
+      float valleyMist = (1.0 - exp(-dist * 0.00044)) * heightFactor * (uIsTerrain > 0.5 ? 0.50 : 0.22);
+      float totalFog = clamp(max(distFog * mix(1.0, 0.70, clamp(vWorldPos.y / 380.0, 0.0, 1.0)), valleyMist), 0.0, 0.90);
 
-      vec3 valleyCol = mix(vec3(0.45, 0.44, 0.65), vec3(1.0, 0.72, 0.44), sunAlign * 0.78);
-      vec3 mixFogCol = mix(fogCol, valleyCol, clamp(valleyMist * 1.4, 0.0, 0.65));
+      vec3 valleyCol = mix(vec3(0.42, 0.42, 0.62), vec3(1.0, 0.70, 0.42), sunAlign * 0.78);
+      vec3 mixFogCol = mix(fogCol, valleyCol, clamp(valleyMist * 1.35, 0.0, 0.62));
       vec3 finalCol = mix(lit, mixFogCol, totalFog);
-      finalCol = mix(finalCol, acesTone(finalCol * 1.06), 0.65);
+      finalCol = mix(finalCol, acesTone(finalCol * 1.06), 0.68);
 
       gl_FragColor = vec4(finalCol, 1.0);
     }
@@ -332,12 +395,15 @@
   const WATER_VS = `
     attribute vec3 aPos;
     attribute float aDepth;
+    attribute float aCliff;
     uniform mat4 uVP;
     varying vec3 vWorldPos;
     varying float vDepth;
+    varying float vCliff;
     void main() {
       vWorldPos = aPos;
       vDepth = aDepth;
+      vCliff = aCliff;
       gl_Position = uVP * vec4(aPos, 1.0);
     }
   `;
@@ -346,32 +412,34 @@
     precision highp float;
     varying vec3 vWorldPos;
     varying float vDepth;
+    varying float vCliff;
     uniform vec3 uCamPos;
     uniform vec3 uSunDir;
     uniform float uTime;
 
-    float wHash(vec2 p) {
-      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+    vec2 wHash2(vec2 p) {
+      vec2 q = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+      return fract(sin(q) * 43758.5453);
     }
     float wNoise(vec2 p) {
       vec2 i = floor(p);
       vec2 f = fract(p);
-      f = f * f * (3.0 - 2.0 * f);
-      return mix(
-        mix(wHash(i), wHash(i + vec2(1.0, 0.0)), f.x),
-        mix(wHash(i + vec2(0.0, 1.0)), wHash(i + vec2(1.0, 1.0)), f.x),
-        f.y
-      );
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      float a = dot(wHash2(i + vec2(0.0, 0.0)) * 2.0 - 1.0, f - vec2(0.0, 0.0));
+      float b = dot(wHash2(i + vec2(1.0, 0.0)) * 2.0 - 1.0, f - vec2(1.0, 0.0));
+      float c = dot(wHash2(i + vec2(0.0, 1.0)) * 2.0 - 1.0, f - vec2(0.0, 1.0));
+      float d = dot(wHash2(i + vec2(1.0, 1.0)) * 2.0 - 1.0, f - vec2(1.0, 1.0));
+      return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 0.72 + 0.5;
     }
     float wFbm(vec2 p) {
       float v = 0.0;
       float a = 0.5;
       for (int i = 0; i < 3; i++) {
         v += a * wNoise(p);
-        p = p * 2.15 + vec2(13.1, 7.7);
+        p = p * 2.12 + vec2(13.1, 7.7);
         a *= 0.5;
       }
-      return v;
+      return v / 0.875;
     }
     vec3 acesTone(vec3 x) {
       return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -382,70 +450,74 @@
       vec3 L = normalize(uSunDir);
       vec2 p = vWorldPos.xz;
       float dist = length(uCamPos - vWorldPos);
-      float detailFade = 1.0 - smoothstep(260.0, 1900.0, dist);
-
-      // Multi-scale fjord swells + fBm capillary ripple normal perturbation.
+      float detailFade = 1.0 - smoothstep(220.0, 1850.0, dist);
       float t = uTime;
-      float w1 = sin(p.x * 0.068 + p.y * 0.034 + t * 1.45);
-      float w2 = cos(p.x * 0.044 - p.y * 0.092 + t * 1.85);
-      float w3 = sin(p.x * 0.165 - p.y * 0.125 - t * 2.55) * 0.55;
-      float w4 = cos((p.x + p.y * 1.3) * 0.29 + t * 3.1) * 0.35 * detailFade;
 
-      vec2 ripUV = p * 0.19 + vec2(t * 0.38, -t * 0.26);
-      float rx = (wNoise(ripUV + vec2(0.35, 0.0)) - wNoise(ripUV - vec2(0.35, 0.0))) * 0.9 * detailFade;
-      float rz = (wNoise(ripUV + vec2(0.0, 0.35)) - wNoise(ripUV - vec2(0.0, 0.35))) * 0.9 * detailFade;
-      vec2 ripUV2 = p * 0.46 + vec2(-t * 0.55, t * 0.42);
-      float rx2 = (wNoise(ripUV2 + vec2(0.3, 0.0)) - wNoise(ripUV2 - vec2(0.3, 0.0))) * 0.55 * detailFade;
-      float rz2 = (wNoise(ripUV2 + vec2(0.0, 0.3)) - wNoise(ripUV2 - vec2(0.0, 0.3))) * 0.55 * detailFade;
+      // Dual-direction scrolled capillary ripples (crisp wind-driven water surface, never blobby swells).
+      vec2 uvA = p * 0.13 + vec2(t * 0.34, -t * 0.22);
+      vec2 uvB = p * 0.31 + vec2(-t * 0.48, t * 0.36);
+      float eA = 0.42;
+      float rxA = (wNoise(uvA + vec2(eA, 0.0)) - wNoise(uvA - vec2(eA, 0.0)));
+      float rzA = (wNoise(uvA + vec2(0.0, eA)) - wNoise(uvA - vec2(0.0, eA)));
+      float eB = 0.36;
+      float rxB = (wNoise(uvB + vec2(eB, 0.0)) - wNoise(uvB - vec2(eB, 0.0))) * detailFade;
+      float rzB = (wNoise(uvB + vec2(0.0, eB)) - wNoise(uvB - vec2(0.0, eB))) * detailFade;
 
+      float swellX = sin(p.x * 0.052 + p.y * 0.028 + t * 1.25) * 0.035;
+      float swellZ = cos(p.x * 0.036 - p.y * 0.068 + t * 1.55) * 0.035;
       vec3 N = normalize(vec3(
-        (w1 + w3 + w4) * 0.065 + rx * 0.16 + rx2 * 0.12,
+        swellX + rxA * 0.24 + rxB * 0.20,
         1.0,
-        (w2 - w3 + w4) * 0.065 + rz * 0.16 + rz2 * 0.12
+        swellZ + rzA * 0.24 + rzB * 0.20
       ));
 
-      // Shallow-to-deep glacial fjord bathymetry gradient (noise-perturbed for organic coves).
-      float foamTex = wFbm(p * 0.088 + vec2(t * 0.14, -t * 0.11));
-      float depth = max(vDepth + (foamTex - 0.5) * 3.2, 0.0);
-      vec3 shallowCol = vec3(0.14, 0.46, 0.44);
-      vec3 midCol = vec3(0.05, 0.24, 0.32);
-      vec3 deepCol = vec3(0.025, 0.095, 0.19);
-      vec3 waterBase = mix(shallowCol, midCol, smoothstep(0.6, 8.5, depth));
-      waterBase = mix(waterBase, deepCol, smoothstep(6.5, 24.0, depth));
+      // Terrain-aligned glacial fjord bathymetry gradient.
+      float foamTex = wFbm(p * 0.11 + vec2(t * 0.12, -t * 0.09));
+      float depth = max(vDepth + (foamTex - 0.5) * 1.6, 0.0);
+      vec3 shallowCol = vec3(0.11, 0.40, 0.39);
+      vec3 midCol = vec3(0.04, 0.19, 0.28);
+      vec3 deepCol = vec3(0.02, 0.075, 0.16);
+      vec3 waterBase = mix(shallowCol, midCol, smoothstep(0.4, 7.5, depth));
+      waterBase = mix(waterBase, deepCol, smoothstep(6.0, 22.0, depth));
 
-      // Fresnel reflection of golden-hour sky & cool cobalt zenith.
+      // Fresnel sky reflection + canyon-wall shadow & dark cliff reflection near towering fjord walls.
       float ndv = max(dot(N, V), 0.0);
-      float fresnel = pow(1.0 - ndv, 3.6);
+      float fresnel = pow(1.0 - ndv, 3.8);
       vec3 R = reflect(-V, N);
       float sunRefl = max(dot(R, L), 0.0);
-      vec3 skyRefl = mix(vec3(0.18, 0.26, 0.48), vec3(0.98, 0.58, 0.28), pow(sunRefl, 1.7));
-      // Subtle canyon wall reflection darkening near steep shores.
-      float wallShade = smoothstep(0.0, 14.0, depth);
-      vec3 col = mix(waterBase, skyRefl * (0.72 + 0.28 * wallShade), clamp(0.14 + fresnel * 0.80, 0.0, 0.93));
+      vec3 skyRefl = mix(vec3(0.14, 0.21, 0.40), vec3(0.98, 0.56, 0.26), pow(sunRefl, 1.8));
 
-      // Sparkling golden sun reflection path broken crisply by wave ripples.
+      // Towering cliffs cast dark ambient reflection onto adjacent fjord water (eliminates bright rock-water edge).
+      float nearCliff = clamp(vCliff * (1.0 - smoothstep(1.5, 22.0, depth) * 0.45), 0.0, 1.0);
+      vec3 cliffRefl = vec3(0.04, 0.055, 0.105);
+      vec3 envRefl = mix(skyRefl, cliffRefl, nearCliff * 0.72);
+      vec3 col = mix(waterBase * (1.0 - nearCliff * 0.35), envRefl, clamp(0.12 + fresnel * 0.78, 0.0, 0.90));
+
+      // Fine wind-broken golden sun glitter path (damped inside deep canyon wall shadows).
       vec3 H = normalize(L + V);
       float ndh = max(dot(N, H), 0.0);
-      float sparkle = pow(ndh, 300.0) * 3.8 + pow(ndh, 52.0) * 0.72 + pow(ndh, 14.0) * 0.16;
+      float glintMask = 1.0 - nearCliff * 0.65;
+      float sparkle = (pow(ndh, 340.0) * 4.2 + pow(ndh, 64.0) * 0.75 + pow(ndh, 16.0) * 0.14) * glintMask;
       col += vec3(1.0, 0.80, 0.44) * sparkle;
 
-      // Organic breaking shoreline foam & animated lapping surf bands.
-      float shoreEdge = (1.0 - smoothstep(0.0, 3.4 + foamTex * 2.4, depth)) * smoothstep(-0.8, 0.4, vDepth);
-      float waveRing = sin(depth * 1.75 - t * 2.4 + foamTex * 5.6) * 0.5 + 0.5;
-      float surfLines = pow(waveRing, 4.5) * (1.0 - smoothstep(1.2, 10.5, depth)) * smoothstep(0.30, 0.72, foamTex);
-      float foamAmt = clamp(shoreEdge * (0.62 + 0.38 * smoothstep(0.24, 0.68, foamTex)) + surfLines * 0.68, 0.0, 0.94);
-      vec3 foamCol = mix(vec3(0.78, 0.86, 0.95), vec3(1.0, 0.94, 0.86), pow(max(dot(-V, L), 0.0), 1.5) * 0.55 + 0.38);
+      // Crisp organic shoreline foam & lacy lapping surf hugging exact terrain-aligned shoreline.
+      float shoreBand = (1.0 - smoothstep(0.0, 2.3 + foamTex * 1.9, depth)) * smoothstep(-0.6, 0.25, vDepth);
+      float waveCrest = sin(depth * 2.15 - t * 2.4 + foamTex * 6.2) * 0.5 + 0.5;
+      float surfLines = pow(waveCrest, 5.0) * (1.0 - smoothstep(0.8, 7.8, depth)) * smoothstep(0.32, 0.74, foamTex);
+      float foamAmt = clamp(shoreBand * (0.58 + 0.42 * smoothstep(0.28, 0.70, foamTex)) + surfLines * 0.65, 0.0, 0.92);
+      vec3 foamCol = mix(vec3(0.68, 0.78, 0.88), vec3(0.98, 0.92, 0.84), pow(max(dot(-V, L), 0.0), 1.5) * 0.52 + 0.35);
+      foamCol *= 1.0 - nearCliff * 0.26;
       col = mix(col, foamCol, foamAmt);
 
-      // Matching atmospheric distance haze.
-      float fog = 1.0 - exp(-dist * 0.00043);
+      // Matching horizon atmospheric haze.
+      float fog = 1.0 - exp(-dist * 0.00041);
       float sunAlign = pow(max(dot(-V, L), 0.0), 2.5);
-      vec3 fogCol = mix(vec3(0.34, 0.36, 0.56), vec3(0.98, 0.62, 0.32), sunAlign * 0.82);
+      vec3 fogCol = mix(vec3(0.32, 0.35, 0.55), vec3(0.98, 0.60, 0.30), sunAlign * 0.82);
       col = mix(col, fogCol, clamp(fog, 0.0, 0.88));
-      col = mix(col, acesTone(col * 1.05), 0.62);
+      col = mix(col, acesTone(col * 1.05), 0.66);
 
-      // Soft shoreline feathering prevents hard polygonal cut lines where water meets rock.
-      float shoreAlpha = mix(0.66, 0.97, smoothstep(0.0, 2.5, depth));
+      // Tight feathered alpha transition right at terrain contact prevents hard polygon cut seams.
+      float shoreAlpha = mix(0.55, 0.97, smoothstep(0.0, 1.8, depth));
       gl_FragColor = vec4(col, clamp(max(shoreAlpha, foamAmt), 0.0, 0.98));
     }
   `;
@@ -550,8 +622,10 @@
     // Dynamic wingtip contrail VBO.
     const trailVbo = gl.createBuffer();
 
-    // Build and upload world + aircraft geometry.
-    const terrainBuf = uploadStaticMesh(gl, TERRAIN.buildTerrainMesh(), true);
+    // Build and upload world + aircraft geometry (2 seamless Uint16 terrain chunks).
+    const terrainBufs = TERRAIN.buildTerrainMesh().chunks.map(function (c) {
+      return uploadStaticMesh(gl, c, true);
+    });
     const farMtnBuf = uploadStaticMesh(gl, TERRAIN.buildFarMountainsMesh(), false);
     const waterBuf = uploadStaticMesh(gl, TERRAIN.buildWaterMesh(), true);
     const rwyData = TERRAIN.buildRunwayComplex();
@@ -560,6 +634,25 @@
     const forestBuf = uploadStaticMesh(gl, TERRAIN.buildForestMesh(), false);
     const ringBuf = uploadStaticMesh(gl, TERRAIN.buildRingMesh(), false);
     const papiCubeBuf = uploadStaticMesh(gl, TERRAIN.buildUnitCube([1, 1, 1]), false);
+    const shadowDiscBuf = (function () {
+      // Swept-wing jet shadow silhouette (fuselage + wings + tailplane) projected onto runway deck during flare/rollout.
+      const verts = [];
+      function tri(a, b, c) {
+        verts.push(a[0], 0, a[1], 0, 1, 0, 1, 1, 1, b[0], 0, b[1], 0, 1, 0, 1, 1, 1, c[0], 0, c[1], 0, 1, 0, 1, 1, 1);
+      }
+      // Fuselage diamond
+      tri([0, -1.0], [0.22, 0.15], [-0.22, 0.15]);
+      tri([0.22, 0.15], [0, 0.95], [-0.22, 0.15]);
+      // Swept main wings
+      tri([0, -0.18], [1.05, 0.42], [0.16, 0.46]);
+      tri([0, -0.18], [-0.16, 0.46], [-1.05, 0.42]);
+      // Tailplanes
+      tri([0, 0.55], [0.48, 0.88], [0.12, 0.92]);
+      tri([0, 0.55], [-0.12, 0.92], [-0.48, 0.88]);
+      return uploadStaticMesh(gl, { vertices: new Float32Array(verts), vertexCount: verts.length / 9 }, false);
+    })();
+    const rwyDirXZ = new Float32Array([CFG.RUNWAY.dir[0], CFG.RUNWAY.dir[2]]);
+    const rwyRightXZ = new Float32Array([CFG.RUNWAY.right[0], CFG.RUNWAY.right[2]]);
 
     const jetRaw = AIRCRAFT.buildAircraftMeshes();
     const jetBuf = {
@@ -601,6 +694,9 @@
       gl.uniformMatrix4fv(gl.getUniformLocation(litProg, 'uModel'), false, modelMat);
       gl.uniform3fv(gl.getUniformLocation(litProg, 'uCamPos'), camPos);
       gl.uniform3fv(gl.getUniformLocation(litProg, 'uSunDir'), CFG.SUN_DIR);
+      gl.uniform3fv(gl.getUniformLocation(litProg, 'uRwyCenter'), CFG.RUNWAY.center);
+      gl.uniform2fv(gl.getUniformLocation(litProg, 'uRwyDir'), rwyDirXZ);
+      gl.uniform2fv(gl.getUniformLocation(litProg, 'uRwyRight'), rwyRightXZ);
       gl.uniform1f(gl.getUniformLocation(litProg, 'uSpecular'), specular ? 1.0 : 0.0);
       gl.uniform1f(gl.getUniformLocation(litProg, 'uIsTerrain'), isTerrain ? 1.0 : 0.0);
       if (buf.ibo) {
@@ -716,23 +812,28 @@
       gl.drawArrays(gl.TRIANGLES, 0, 6);
       gl.depthMask(true);
 
-      // 2. Opaque Terrain, Far Alpine Ranges, Conifer Forest, and Runway Complex
+      // 2. Opaque Terrain Chunks, Far Alpine Ranges, Conifer Forest, and Runway Complex
       drawLit(farMtnBuf, identityMat, cam.vp, cam.eye, false, true);
-      drawLit(terrainBuf, identityMat, cam.vp, cam.eye, false, true);
+      for (let ci = 0; ci < terrainBufs.length; ci++) {
+        drawLit(terrainBufs[ci], identityMat, cam.vp, cam.eye, false, true);
+      }
       drawLit(forestBuf, identityMat, cam.vp, cam.eye, false, false);
       drawLit(rwySolidBuf, identityMat, cam.vp, cam.eye, false, false);
 
-      // 3. Bathymetry-Aware Fjord Bay Water Surface (ripples, golden glitter, shore foam)
+      // 3. Bathymetry-Aware Fjord Bay Water Surface (ripples, cliff reflections, golden glitter, shore foam)
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.useProgram(waterProg);
       gl.bindBuffer(gl.ARRAY_BUFFER, waterBuf.vbo);
       const wPos = gl.getAttribLocation(waterProg, 'aPos');
       const wDepth = gl.getAttribLocation(waterProg, 'aDepth');
+      const wCliff = gl.getAttribLocation(waterProg, 'aCliff');
       gl.enableVertexAttribArray(wPos);
-      gl.vertexAttribPointer(wPos, 3, gl.FLOAT, false, 16, 0);
+      gl.vertexAttribPointer(wPos, 3, gl.FLOAT, false, 20, 0);
       gl.enableVertexAttribArray(wDepth);
-      gl.vertexAttribPointer(wDepth, 1, gl.FLOAT, false, 16, 12);
+      gl.vertexAttribPointer(wDepth, 1, gl.FLOAT, false, 20, 12);
+      gl.enableVertexAttribArray(wCliff);
+      gl.vertexAttribPointer(wCliff, 1, gl.FLOAT, false, 20, 16);
       gl.uniformMatrix4fv(gl.getUniformLocation(waterProg, 'uVP'), false, cam.vp);
       gl.uniform3fv(gl.getUniformLocation(waterProg, 'uCamPos'), cam.eye);
       gl.uniform3fv(gl.getUniformLocation(waterProg, 'uSunDir'), CFG.SUN_DIR);
@@ -741,8 +842,28 @@
       gl.drawElements(gl.TRIANGLES, waterBuf.indexCount, gl.UNSIGNED_SHORT, 0);
       gl.disable(gl.BLEND);
 
-      // 4. Illuminated Runway Lights + Dynamic Glideslope PAPI
+      // 4. Illuminated Runway Lights + Dynamic Glideslope PAPI + Ground-Contact Aircraft Shadow
       drawEmissive(rwyEmissiveBuf, identityMat, cam.vp, [1, 1, 1, 1], time, false);
+      const rwyNow = TERRAIN.isOnRunway(state.pos[0], state.pos[2]);
+      if (rwyNow.onDeck && state.agl < 28) {
+        const sFade = 1.0 - M.smoothstep(1.5, 28.0, state.agl);
+        const sScale = 1.0 + state.agl * 0.032;
+        // Slight clamped down-sun projection places the swept-wing shadow visibly on the runway deck ahead/beside the jet.
+        const off = M.clamp(state.agl * 0.42, 0.2, 6.5);
+        const sPos = [
+          state.pos[0] - CFG.SUN_DIR[0] * off,
+          CFG.RUNWAY.elevation + 0.36,
+          state.pos[2] - CFG.SUN_DIR[2] * off,
+        ];
+        const yawBasis = M.basisFromEuler(state.yaw, 0, 0);
+        const sMat = M.mat4FromBasis(sPos, yawBasis.right, [0, 1, 0], yawBasis.forward, [6.2 * sScale, 1, 6.8 * sScale]);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        drawEmissive(shadowDiscBuf, sMat, cam.vp, [0.02, 0.03, 0.05, 0.58 * sFade], time, false);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+      }
       const papiWhites = computePapiWhiteCount(state.pos);
       for (let i = 0; i < rwyData.papiPositions.length; i++) {
         const p = rwyData.papiPositions[i];
