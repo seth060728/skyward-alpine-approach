@@ -100,8 +100,10 @@
       if (code === 'KeyC') {
         state.cameraMode = state.cameraMode === 'chase' ? 'cockpit' : 'chase';
       } else if (code === 'KeyG') {
+        engageManualPilot();
         state.gearDown = !state.gearDown;
       } else if (code === 'KeyB') {
+        engageManualPilot();
         state.airbrake = !state.airbrake;
       } else if (code === 'KeyR') {
         loadPreset(state.presetId);

@@ -5,6 +5,7 @@
   const CFG = global.SKYWARD_CONFIG;
   const M = global.SKYWARD_MATH;
   const PHYS = global.SKYWARD_PHYSICS;
+  const TERRAIN = global.SKYWARD_TERRAIN;
 
   const COL_HUD = '#52ffd6';
   const COL_HUD_DIM = 'rgba(82, 255, 214, 0.45)';
@@ -832,6 +833,55 @@
     ctx.restore();
   }
 
+  // ---- RWY 07 Glideslope, Gear & Flare Approach Guidance Strip ----
+  function drawApproachAssist(ctx, w, h, state, papiWhites) {
+    if (state.crashed || state.landed || state.onGround) return;
+    const rwy = TERRAIN.isOnRunway(state.pos[0], state.pos[2]);
+    const distToThr = -rwy.distToThreshold;
+    const onApproach = state.nextRing >= CFG.RINGS.length - 2 || (distToThr > -480 && distToThr < 950 && Math.abs(rwy.across) < 260);
+    if (!onApproach) return;
+
+    const kts = state.speed * CFG.MPS_TO_KTS;
+    const aglM = state.pos[1] - (CFG.RUNWAY.elevation + 0.25);
+    let cue = 'ON GLIDESLOPE · 2W/2R';
+    let col = '#48f0a0';
+
+    if (!state.gearDown && distToThr < 620) {
+      cue = 'LOWER LANDING GEAR [G]';
+      col = COL_WARN;
+    } else if (rwy.distToThreshold > -110 && aglM < 16) {
+      cue = aglM < 8 ? 'FLARE NOW · PULL NOSE UP [S] · IDLE' : 'HOLD GLIDESLOPE · PREPARE FLARE';
+      col = '#52ffd6';
+    } else if (kts > 155 && distToThr < 520) {
+      cue = 'SLOW TO APPROACH SPD (<140 KTS) [CTRL / B]';
+      col = COL_AMBER;
+    } else if (papiWhites >= 3) {
+      cue = 'GLIDESLOPE HIGH · DESCEND GENTLY';
+      col = COL_AMBER;
+    } else if (papiWhites <= 1) {
+      cue = 'GLIDESLOPE LOW · PULL UP SLIGHTLY';
+      col = COL_AMBER;
+    }
+
+    const boxW = 336;
+    const boxH = 26;
+    const bx = (w - boxW) * 0.5;
+    const by = state.cameraMode === 'cockpit' ? Math.round(h * 0.67) - 38 : 92;
+    ctx.save();
+    roundRectPath(ctx, bx, by, boxW, boxH, 5);
+    ctx.fillStyle = 'rgba(6, 14, 24, 0.80)';
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = col;
+    ctx.font = '700 11px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(cue, w * 0.5, by + 17);
+    ctx.restore();
+  }
+
   function createHud(canvas) {
     const ctx = canvas.getContext('2d');
     function render(state, renderInfo, mouseStick) {
@@ -856,6 +906,8 @@
       if (state.cameraMode !== 'cockpit') {
         drawChaseInstrumentPod(ctx, w, h, state, papiWhites);
       }
+
+      drawApproachAssist(ctx, w, h, state, papiWhites);
 
       // Subtle virtual mouse joystick reticle when actively dragging.
       if (mouseStick && mouseStick.active) {

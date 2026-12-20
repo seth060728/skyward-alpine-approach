@@ -41,9 +41,9 @@
     return sum;
   }
 
-  // Fjord channel centerline Z as a smooth function of X (carves the scenic canyon).
+  // Fjord channel centerline Z as a smooth function of X (flows naturally into RWY 07).
   function fjordCenterZ(x) {
-    return -0.49 * x - 145 + Math.sin(x * 0.0022 + 0.6) * 58;
+    return -0.37 * x - 94 + Math.sin(x * 0.0020 + 0.4) * 20;
   }
 
   // Transform world (x, z) into RWY 07 local coords: along (-L/2..+L/2) and across (-W/2..+W/2).
@@ -74,10 +74,10 @@
     const bayDist = Math.hypot((x - 420) / 760, (z + 250) / 560);
     const inBay = 1 - M.smoothstep(0.68, 1.18, bayDist);
 
-    // 2. Winding basalt canyon channel from west to the bay.
+    // 2. Gentle basalt canyon channel from west into the bay.
     const cZ = fjordCenterZ(x);
     const distChannel = Math.abs(z - cZ);
-    const channelHalfW = x < -200 ? 118 : 165;
+    const channelHalfW = x < -200 ? 132 : 175;
     const canyonMask = M.smoothstep(channelHalfW * 0.72, channelHalfW * 2.55, distChannel);
 
     // 3. Layered alpine ridge topography.
@@ -92,7 +92,7 @@
     const northPeak = Math.exp(-((x - 480) * (x - 480) + (z + 920) * (z + 920)) / 155000) * 355;
     const eastPeak = Math.exp(-((x - 1280) * (x - 1280) + (z + 520) * (z + 520)) / 145000) * 330;
     const westPeak = Math.exp(-((x + 860) * (x + 860) + (z - 640) * (z - 640)) / 120000) * 290;
-    const northCanyonPeak = Math.exp(-((x + 920) * (x + 920) + (z - 120) * (z - 120)) / 95000) * 280;
+    const northCanyonPeak = Math.exp(-((x + 920) * (x + 920) + (z + 40) * (z + 40)) / 95000) * 285;
     const spurPeak = Math.exp(-((x + 300) * (x + 300) + (z + 430) * (z + 430)) / 78000) * 265;
     h += canyonMask * (northPeak + eastPeak + westPeak + northCanyonPeak + spurPeak);
 
@@ -132,11 +132,15 @@
   function isOnRunway(x, z) {
     const local = worldToRunwayLocal(x, z);
     const r = CFG.RUNWAY;
+    const halfL = r.length * 0.5;
+    const halfW = r.width * 0.5;
     return {
-      onDeck: Math.abs(local.along) <= r.length * 0.5 && Math.abs(local.across) <= r.width * 0.5,
+      // Include flat island approach overrun & paved shoulders so slight undershoot/offset rolls safely.
+      onDeck: local.along >= -halfL - 48 && local.along <= halfL + 36 && Math.abs(local.across) <= halfW + 14,
+      onAsphalt: Math.abs(local.along) <= halfL && Math.abs(local.across) <= halfW,
       along: local.along,
       across: local.across,
-      distToThreshold: local.along + r.length * 0.5,
+      distToThreshold: local.along + halfL,
     };
   }
 
@@ -485,6 +489,7 @@
   }
 
   global.SKYWARD_TERRAIN = {
+    fjordCenterZ,
     sampleTerrainHeight,
     sampleTerrainNormal,
     worldToRunwayLocal,

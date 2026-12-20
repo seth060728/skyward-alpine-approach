@@ -123,6 +123,26 @@
     float hash(vec2 p) {
       return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
     }
+    float tNoise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+        f.y
+      );
+    }
+    float tFbm(vec2 p) {
+      float v = 0.0;
+      float a = 0.5;
+      for (int i = 0; i < 3; i++) {
+        v += a * tNoise(p);
+        p = p * 2.13 + vec2(11.7, 5.3);
+        a *= 0.5;
+      }
+      return v;
+    }
 
     void main() {
       vec3 N = normalize(vNormal);
@@ -130,12 +150,35 @@
       vec3 L = normalize(uSunDir);
 
       vec3 baseCol = vColor;
-      // Smooth continuous rock strata & coastal surf band on terrain (zero grid checker artifacts).
+      // Per-pixel procedural alpine rock strata, snow drifts, conifer moss & micro-bump shading.
       if (uIsTerrain > 0.5) {
-        float detail = sin(vWorldPos.x * 0.09 + vWorldPos.z * 0.07) * cos(vWorldPos.z * 0.11 - vWorldPos.x * 0.05) * 0.025;
-        float strata = sin(vWorldPos.y * 0.28 + vWorldPos.x * 0.012) * 0.032;
-        baseCol += vec3(detail + strata * (1.0 - N.y));
-        // White coastal surf edge right above sea level.
+        vec2 wp = vWorldPos.xz;
+        float nCoarse = tFbm(wp * 0.011);
+        float nFine = tFbm(wp * 0.055 + vec2(vWorldPos.y * 0.03, -vWorldPos.y * 0.02));
+        float strata = sin(vWorldPos.y * 0.24 + nCoarse * 4.5 + wp.x * 0.008) * 0.5 + 0.5;
+
+        // Subtle multi-scale rock strata normal perturbation (crisp cliffs without grid stippling).
+        float bumpX = (tFbm(wp * 0.028 + vec2(0.8, 0.0)) - tFbm(wp * 0.028 - vec2(0.8, 0.0)));
+        float bumpZ = (tFbm(wp * 0.028 + vec2(0.0, 0.8)) - tFbm(wp * 0.028 - vec2(0.0, 0.8)));
+        float rockMask = clamp(1.0 - smoothstep(0.62, 0.86, N.y), 0.0, 1.0);
+        N = normalize(N + vec3(bumpX, 0.0, bumpZ) * (0.10 + rockMask * 0.20));
+
+        // Smooth per-pixel biome blending eliminates low-res vertex color mosaic bands.
+        vec3 forestCol = mix(vec3(0.11, 0.23, 0.16), vec3(0.20, 0.33, 0.19), nCoarse * 0.55 + nFine * 0.45);
+        vec3 rockCol = mix(vec3(0.22, 0.24, 0.29), vec3(0.38, 0.37, 0.42), strata * 0.65 + nCoarse * 0.35);
+        vec3 snowCol = mix(vec3(0.84, 0.88, 0.96), vec3(0.98, 0.97, 0.96), nCoarse);
+
+        float snowLine = smoothstep(92.0 + nCoarse * 38.0, 142.0 + nCoarse * 32.0, vWorldPos.y) * smoothstep(0.42, 0.72, N.y);
+        float cliffMix = smoothstep(0.84, 0.58, N.y);
+        vec3 procCol = mix(forestCol, rockCol, cliffMix);
+        procCol = mix(procCol, snowCol, clamp(snowLine + smoothstep(160.0, 230.0, vWorldPos.y) * 0.55, 0.0, 1.0));
+
+        // Preserve coastal runway terrace meadow while giving alpine slopes rich per-pixel detail.
+        float aboveTerrace = smoothstep(16.5, 28.0, vWorldPos.y);
+        baseCol = mix(baseCol * (0.93 + nFine * 0.14), procCol, aboveTerrace * 0.85 + cliffMix * 0.55);
+
+        // Subtle crevice shading + white coastal surf band.
+        baseCol *= 0.92 + 0.14 * nCoarse;
         float shore = (1.0 - smoothstep(0.0, 2.8, abs(vWorldPos.y - 0.4))) * smoothstep(-1.0, 0.1, vWorldPos.y);
         baseCol = mix(baseCol, vec3(0.94, 0.95, 0.98), shore * 0.58);
       }
