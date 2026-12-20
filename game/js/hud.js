@@ -1,0 +1,883 @@
+// SKYWARD: Alpine Approach — Canvas 2D avionics HUD, Chase triple-MFD pod, and Cockpit glass panel.
+(function (global) {
+  'use strict';
+
+  const CFG = global.SKYWARD_CONFIG;
+  const M = global.SKYWARD_MATH;
+  const PHYS = global.SKYWARD_PHYSICS;
+
+  const COL_HUD = '#52ffd6';
+  const COL_HUD_DIM = 'rgba(82, 255, 214, 0.45)';
+  const COL_AMBER = '#ffc857';
+  const COL_WARN = '#ff5a5f';
+  const COL_CYAN = '#48d1ff';
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  function headingDegFromYaw(yaw) {
+    return ((yaw * CFG.RAD_TO_DEG) % 360 + 360) % 360;
+  }
+
+  function formatHdg(deg) {
+    const n = Math.round(deg) % 360;
+    return String(n).padStart(3, '0');
+  }
+
+  // ---- Top Heading Compass Tape ----
+  function drawHeadingTape(ctx, w, state, target) {
+    const tapeW = Math.min(440, w * 0.36);
+    const x0 = (w - tapeW) * 0.5;
+    const y0 = 18;
+    const h = 38;
+    const hdg = headingDegFromYaw(state.yaw);
+
+    ctx.save();
+    roundRectPath(ctx, x0, y0, tapeW, h, 6);
+    ctx.fillStyle = 'rgba(7, 15, 26, 0.58)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.38)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0 + 14, y0 + 2, tapeW - 28, h - 4);
+    ctx.clip();
+
+    const pxPerDeg = tapeW / 72;
+    const startDeg = Math.floor((hdg - 40) / 5) * 5;
+    ctx.font = '600 11px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'center';
+    for (let d = startDeg; d <= hdg + 40; d += 5) {
+      const diff = d - hdg;
+      const sx = w * 0.5 + diff * pxPerDeg;
+      const normD = ((d % 360) + 360) % 360;
+      const major = normD % 10 === 0;
+      ctx.strokeStyle = major ? COL_HUD : COL_HUD_DIM;
+      ctx.lineWidth = major ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(sx, y0 + h - 3);
+      ctx.lineTo(sx, y0 + h - (major ? 12 : 7));
+      ctx.stroke();
+      if (major) {
+        let lbl = formatHdg(normD);
+        if (normD === 0) lbl = 'N';
+        else if (normD === 90) lbl = 'E';
+        else if (normD === 180) lbl = 'S';
+        else if (normD === 270) lbl = 'W';
+        ctx.fillStyle = (normD % 90 === 0) ? COL_AMBER : COL_HUD;
+        ctx.fillText(lbl, sx, y0 + 18);
+      }
+    }
+
+    // Gold bearing caret to active ring or RWY 07.
+    if (target) {
+      const dx = target.pos[0] - state.pos[0];
+      const dz = target.pos[2] - state.pos[2];
+      const brg = headingDegFromYaw(Math.atan2(dx, -dz));
+      let rel = brg - hdg;
+      if (rel > 180) rel -= 360;
+      if (rel < -180) rel += 360;
+      const bx = M.clamp(w * 0.5 + rel * pxPerDeg, x0 + 14, x0 + tapeW - 14);
+      ctx.fillStyle = COL_AMBER;
+      ctx.beginPath();
+      ctx.moveTo(bx, y0 + h - 2);
+      ctx.lineTo(bx - 6, y0 + h - 10);
+      ctx.lineTo(bx + 6, y0 + h - 10);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Digital HDG box centered below tape.
+    const boxW = 68;
+    roundRectPath(ctx, w * 0.5 - boxW * 0.5, y0 + h + 3, boxW, 24, 4);
+    ctx.fillStyle = 'rgba(7, 18, 28, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = COL_HUD;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#eafffa';
+    ctx.font = '700 14px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`HDG ${formatHdg(hdg)}`, w * 0.5, y0 + h + 20);
+    ctx.restore();
+  }
+
+  // ---- Left Airspeed Tape & Throttle Bar ----
+  function drawSpeedTape(ctx, w, h, state) {
+    const kts = state.speed * CFG.MPS_TO_KTS;
+    const tapeH = Math.min(250, h * 0.36);
+    const x = Math.max(92, w * 0.14);
+    const cy = state.cameraMode === 'cockpit' ? h * 0.38 : h * 0.44;
+    const y0 = cy - tapeH * 0.5;
+    const tapeW = 62;
+
+    ctx.save();
+    roundRectPath(ctx, x - tapeW, y0, tapeW, tapeH, 6);
+    ctx.fillStyle = 'rgba(7, 15, 26, 0.52)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.34)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x - tapeW + 2, y0 + 12, tapeW - 4, tapeH - 24);
+    ctx.clip();
+
+    const pxPerKt = 2.0;
+    const startK = Math.floor((kts - 70) / 10) * 10;
+    ctx.font = '600 11px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'right';
+    for (let k = Math.max(0, startK); k <= kts + 70; k += 10) {
+      const sy = cy - (k - kts) * pxPerKt;
+      const major = k % 20 === 0;
+      ctx.strokeStyle = k < 100 ? COL_WARN : (major ? COL_HUD : COL_HUD_DIM);
+      ctx.lineWidth = major ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(x - 2, sy);
+      ctx.lineTo(x - (major ? 14 : 8), sy);
+      ctx.stroke();
+      if (major) {
+        ctx.fillStyle = k < 100 ? COL_WARN : COL_HUD;
+        ctx.fillText(String(k), x - 18, sy + 4);
+      }
+    }
+    ctx.restore();
+
+    // Digital SPD readout box (solid dark backing so scrolling ticks never bleed through).
+    roundRectPath(ctx, x - tapeW - 8, cy - 15, tapeW + 12, 30, 4);
+    ctx.fillStyle = 'rgba(6, 14, 24, 0.98)';
+    ctx.fill();
+    ctx.strokeStyle = state.stalling ? COL_WARN : COL_HUD;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = state.stalling ? COL_WARN : '#eafffa';
+    ctx.font = '700 16px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(String(Math.round(kts)), x - 4, cy + 6);
+
+    ctx.fillStyle = COL_HUD;
+    ctx.font = '700 11px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('SPD KTS', x - tapeW, y0 - 7);
+
+    // Vertical Throttle Bar beside SPD tape.
+    const barX = x - tapeW - 22;
+    const barH = tapeH * 0.78;
+    const barY = cy - barH * 0.5;
+    roundRectPath(ctx, barX, barY, 9, barH, 4);
+    ctx.fillStyle = 'rgba(7, 15, 26, 0.72)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const fillH = barH * M.clamp(state.throttle, 0, 1);
+    const isAB = state.throttle > CFG.AIRCRAFT.afterburnerThreshold;
+    ctx.fillStyle = isAB ? '#ff7a2f' : COL_HUD;
+    ctx.fillRect(barX + 1.5, barY + barH - fillH, 6, fillH);
+
+    ctx.fillStyle = isAB ? '#ff944d' : COL_AMBER;
+    ctx.font = '700 10px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(isAB ? 'AB' : `${Math.round(state.throttle * 100)}%`, barX + 4, barY + barH + 14);
+    ctx.restore();
+  }
+
+  // ---- Right Altitude Tape & Radar AGL ----
+  function drawAltitudeTape(ctx, w, h, state) {
+    const altFt = Math.max(0, state.pos[1] * CFG.M_TO_FT);
+    const aglFt = Math.max(0, state.agl * CFG.M_TO_FT);
+    const vsiFpm = state.vsi * CFG.M_TO_FT * 60;
+    const tapeH = Math.min(250, h * 0.36);
+    const x = Math.min(w - 92, w * 0.86);
+    const cy = state.cameraMode === 'cockpit' ? h * 0.38 : h * 0.44;
+    const y0 = cy - tapeH * 0.5;
+    const tapeW = 66;
+
+    ctx.save();
+    roundRectPath(ctx, x, y0, tapeW, tapeH, 6);
+    ctx.fillStyle = 'rgba(7, 15, 26, 0.52)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.34)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x + 2, y0 + 12, tapeW - 4, tapeH - 24);
+    ctx.clip();
+
+    const pxPerFt = 0.52;
+    const startA = Math.floor((altFt - 260) / 50) * 50;
+    ctx.font = '600 11px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left';
+    for (let a = Math.max(0, startA); a <= altFt + 260; a += 50) {
+      const sy = cy - (a - altFt) * pxPerFt;
+      const major = a % 100 === 0;
+      ctx.strokeStyle = major ? COL_HUD : COL_HUD_DIM;
+      ctx.lineWidth = major ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(x + 2, sy);
+      ctx.lineTo(x + (major ? 14 : 8), sy);
+      ctx.stroke();
+      if (major) {
+        ctx.fillStyle = COL_HUD;
+        ctx.fillText(String(a), x + 18, sy + 4);
+      }
+    }
+    ctx.restore();
+
+    // Digital ALT box (solid dark backing so scrolling ticks never bleed through).
+    roundRectPath(ctx, x - 4, cy - 15, tapeW + 12, 30, 4);
+    ctx.fillStyle = 'rgba(6, 14, 24, 0.98)';
+    ctx.fill();
+    ctx.strokeStyle = COL_HUD;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = '#eafffa';
+    ctx.font = '700 16px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText(String(Math.round(altFt)), x + 6, cy + 6);
+
+    ctx.fillStyle = COL_HUD;
+    ctx.font = '700 11px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('ALT FT', x + tapeW, y0 - 7);
+
+    // Radar AGL + VSI readout below tape.
+    roundRectPath(ctx, x - 2, y0 + tapeH + 8, tapeW + 12, 38, 5);
+    ctx.fillStyle = 'rgba(7, 15, 26, 0.78)';
+    ctx.fill();
+    ctx.strokeStyle = aglFt < 90 ? COL_AMBER : 'rgba(82, 255, 214, 0.4)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.font = '700 11px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = aglFt < 90 ? COL_AMBER : COL_HUD;
+    ctx.fillText(`AGL ${Math.round(aglFt)} FT`, x + 4, y0 + tapeH + 23);
+    ctx.fillStyle = vsiFpm < -650 ? COL_WARN : '#b7f5e8';
+    const sign = vsiFpm >= 0 ? '+' : '';
+    ctx.fillText(`VS ${sign}${Math.round(vsiFpm)}`, x + 4, y0 + tapeH + 39);
+    ctx.restore();
+  }
+
+  // ---- Center Pitch Ladder, Flight Path Vector & Target Diamond ----
+  function drawCenterAvionics(ctx, w, h, state, cam, target) {
+    const cx = w * 0.5;
+    const cy = state.cameraMode === 'cockpit' ? h * 0.37 : h * 0.43;
+    const pitchDeg = state.pitch * CFG.RAD_TO_DEG;
+    const pxPerDeg = 6.2;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(cx - 190, cy - 125, 380, 250);
+    ctx.clip();
+
+    ctx.translate(cx, cy);
+    ctx.rotate(-state.roll);
+
+    // Horizon line & pitch rungs (-20..+20 deg).
+    ctx.font = '600 10px Consolas, "Courier New", monospace';
+    for (let deg = -30; deg <= 30; deg += 10) {
+      const y = (pitchDeg - deg) * pxPerDeg;
+      if (Math.abs(y) > 135) continue;
+      const isHorizon = deg === 0;
+      const halfSpan = isHorizon ? 128 : 54;
+      const gap = 22;
+      ctx.strokeStyle = isHorizon ? 'rgba(82, 255, 214, 0.85)' : 'rgba(82, 255, 214, 0.55)';
+      ctx.lineWidth = isHorizon ? 1.8 : 1.25;
+      ctx.setLineDash(deg < 0 ? [6, 5] : []);
+
+      ctx.beginPath();
+      ctx.moveTo(-halfSpan, y);
+      ctx.lineTo(-gap, y);
+      ctx.moveTo(gap, y);
+      ctx.lineTo(halfSpan, y);
+      if (!isHorizon) {
+        const tick = deg > 0 ? 7 : -7;
+        ctx.moveTo(-halfSpan, y);
+        ctx.lineTo(-halfSpan, y + tick);
+        ctx.moveTo(halfSpan, y);
+        ctx.lineTo(halfSpan, y + tick);
+      }
+      ctx.stroke();
+
+      if (!isHorizon) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = COL_HUD;
+        ctx.textAlign = 'right';
+        ctx.fillText(String(deg), -halfSpan - 5, y + 3);
+        ctx.textAlign = 'left';
+        ctx.fillText(String(deg), halfSpan + 5, y + 3);
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Fixed boresight reticle + velocity vector symbol.
+    ctx.save();
+    ctx.strokeStyle = COL_HUD;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.moveTo(cx - 22, cy);
+    ctx.lineTo(cx - 8, cy);
+    ctx.moveTo(cx + 8, cy);
+    ctx.lineTo(cx + 22, cy);
+    ctx.moveTo(cx, cy - 8);
+    ctx.lineTo(cx, cy - 16);
+    ctx.stroke();
+    ctx.restore();
+
+    // 3D-projected Target Diamond Box onto active ring or RWY 07 touchdown.
+    if (target && cam) {
+      const p = M.projectToScreen(cam.vp, target.pos, w, h);
+      const distM = M.vec3Len(M.vec3Sub(target.pos, state.pos));
+      const tx = M.clamp(p.x, 76, w - 76);
+      const ty = M.clamp(p.y, 76, h - (state.cameraMode === 'cockpit' ? 240 : 155));
+      ctx.save();
+      ctx.strokeStyle = target.kind === 'runway' ? '#52ffd6' : COL_AMBER;
+      ctx.lineWidth = 1.8;
+      if (p.visible && !p.behind) {
+        // Target diamond reticle
+        const s = 13;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - s);
+        ctx.lineTo(tx + s, ty);
+        ctx.lineTo(tx, ty + s);
+        ctx.lineTo(tx - s, ty);
+        ctx.closePath();
+        ctx.stroke();
+      } else {
+        // Off-screen edge chevron
+        ctx.beginPath();
+        ctx.arc(tx, ty, 9, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Place distance label above diamond so it never obscures the aircraft tail or runway threshold below.
+      const lblY = ty - 34;
+      ctx.fillStyle = 'rgba(6, 14, 24, 0.84)';
+      ctx.fillRect(tx - 54, lblY, 108, 17);
+      ctx.fillStyle = target.kind === 'runway' ? '#52ffd6' : COL_AMBER;
+      ctx.font = '700 10px Consolas, "Courier New", monospace';
+      ctx.textAlign = 'center';
+      const distTxt = distM >= 1000 ? `${(distM / 1852).toFixed(2)} NM` : `${Math.round(distM)} M`;
+      ctx.fillText(`${target.kind === 'runway' ? 'RWY 07' : 'GATE ' + String(state.nextRing + 1).padStart(2, '0')} · ${distTxt}`, tx, lblY + 12);
+      ctx.restore();
+    }
+  }
+
+  // ---- Top-Left & Top-Right Mission & Systems Panels ----
+  function drawCornerTelemetry(ctx, w, state) {
+    ctx.save();
+    // Top-left sortie panel.
+    roundRectPath(ctx, 18, 18, 224, 78, 8);
+    ctx.fillStyle = 'rgba(7, 15, 26, 0.66)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.38)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = COL_HUD;
+    ctx.font = '700 12px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('SKYWARD · VX-7 ALPINE', 30, 37);
+
+    ctx.fillStyle = '#eafffa';
+    ctx.font = '700 17px Consolas, "Courier New", monospace';
+    ctx.fillText(`SCORE ${String(state.score).padStart(5, '0')}`, 30, 60);
+
+    ctx.font = '700 11px Consolas, "Courier New", monospace';
+    const phaseTxt = state.nextRing < CFG.RINGS.length
+      ? `GATES ${state.ringsCleared}/${CFG.RINGS.length}`
+      : 'FINAL RWY 07';
+    ctx.fillStyle = COL_AMBER;
+    ctx.fillText(phaseTxt, 30, 82);
+    if (state.skimming) {
+      ctx.fillStyle = COL_CYAN;
+      ctx.fillText('LOW SKIM +', 142, 82);
+    } else if (state.combo > 1) {
+      ctx.fillStyle = '#ffd166';
+      ctx.fillText(`COMBO x${state.combo}`, 142, 82);
+    }
+
+    // Top-right systems panel.
+    const rx = w - 236;
+    roundRectPath(ctx, rx, 18, 218, 78, 8);
+    ctx.fillStyle = 'rgba(7, 15, 26, 0.66)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.38)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.font = '700 11px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = state.fuel < 22 ? COL_WARN : COL_HUD;
+    ctx.fillText(`FUEL ${Math.round(state.fuel)}%`, rx + 12, 38);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fillRect(rx + 92, 29, 112, 9);
+    ctx.fillStyle = state.fuel < 22 ? COL_WARN : COL_HUD;
+    ctx.fillRect(rx + 92, 29, 112 * M.clamp(state.fuel / 100, 0, 1), 9);
+
+    ctx.fillStyle = state.integrity < 60 ? COL_AMBER : '#b7f5e8';
+    ctx.fillText(`HULL ${Math.round(state.integrity)}%`, rx + 12, 58);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fillRect(rx + 92, 49, 112, 9);
+    ctx.fillStyle = state.integrity < 60 ? COL_WARN : '#48d1ff';
+    ctx.fillRect(rx + 92, 49, 112 * M.clamp(state.integrity / 100, 0, 1), 9);
+
+    // Status LED pills: GEAR, BRK, VIEW.
+    function drawLed(lx, ly, txt, active, activeCol) {
+      roundRectPath(ctx, lx, ly, 60, 18, 4);
+      ctx.fillStyle = active ? activeCol : 'rgba(255,255,255,0.08)';
+      ctx.fill();
+      ctx.fillStyle = active ? '#041218' : '#7ea2ad';
+      ctx.font = '700 10px Consolas, "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(txt, lx + 30, ly + 13);
+    }
+    drawLed(rx + 12, 68, state.gearDown ? 'GEAR DN' : 'GEAR UP', state.gearDown, '#48f0a0');
+    drawLed(rx + 78, 68, 'AIRBRK', state.airbrake, COL_AMBER);
+    drawLed(rx + 144, 68, state.cameraMode === 'cockpit' ? 'COCKPIT' : 'CHASE', true, '#48d1ff');
+    ctx.restore();
+  }
+
+  // ---- Lit Artificial Horizon Gauge (shared by Chase MFD & Cockpit PFD) ----
+  function drawAttitudeGauge(ctx, x, y, w, h, state) {
+    ctx.save();
+    roundRectPath(ctx, x, y, w, h, 8);
+    ctx.fillStyle = '#07111c';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    const cx = x + w * 0.5;
+    const cy = y + h * 0.52;
+    const rad = Math.min(w, h) * 0.37;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.clip();
+
+    ctx.translate(cx, cy);
+    ctx.rotate(-state.roll);
+    const pitchPx = state.pitch * CFG.RAD_TO_DEG * (rad / 32);
+
+    // Sky hemisphere
+    ctx.fillStyle = '#1b5f9e';
+    ctx.fillRect(-rad * 1.6, -rad * 1.6 + pitchPx, rad * 3.2, rad * 1.6);
+    // Ground hemisphere
+    ctx.fillStyle = '#7c4c24';
+    ctx.fillRect(-rad * 1.6, pitchPx, rad * 3.2, rad * 1.6);
+    // Crisp white horizon line & pitch ticks
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-rad * 1.3, pitchPx);
+    ctx.lineTo(rad * 1.3, pitchPx);
+    for (const d of [-10, 10]) {
+      const py = pitchPx - d * (rad / 32);
+      ctx.moveTo(-rad * 0.36, py);
+      ctx.lineTo(rad * 0.36, py);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Fixed yellow aircraft wings reticle + bezel ring
+    ctx.strokeStyle = COL_AMBER;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - rad * 0.48, cy);
+    ctx.lineTo(cx - rad * 0.14, cy);
+    ctx.lineTo(cx - rad * 0.14, cy + 5);
+    ctx.moveTo(cx + rad * 0.48, cy);
+    ctx.lineTo(cx + rad * 0.14, cy);
+    ctx.lineTo(cx + rad * 0.14, cy + 5);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(130, 220, 255, 0.5)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = COL_HUD;
+    ctx.font = '700 10px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('ADI', x + 8, y + 14);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = Math.abs(state.gLoad) > 3.2 ? COL_AMBER : '#b7f5e8';
+    ctx.fillText(`${state.gLoad.toFixed(1)}G`, x + w - 8, y + 14);
+    ctx.restore();
+  }
+
+  // ---- Lit Tactical Fjord HSI Radar (shared by Chase MFD & Cockpit Center MFD) ----
+  function drawRadarMfd(ctx, x, y, w, h, state) {
+    ctx.save();
+    roundRectPath(ctx, x, y, w, h, 8);
+    ctx.fillStyle = '#06121b';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    const cx = x + w * 0.5;
+    const cy = y + h * 0.56;
+    const rad = Math.min(w, h) * 0.39;
+    const scale = rad / 950;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Subtle glowing radar rings & crosshairs.
+    ctx.strokeStyle = 'rgba(72, 240, 200, 0.24)';
+    ctx.lineWidth = 1;
+    for (const f of [0.38, 0.72, 1.0]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad * f, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx - rad, cy);
+    ctx.lineTo(cx + rad, cy);
+    ctx.moveTo(cx, cy - rad);
+    ctx.lineTo(cx, cy + rad);
+    ctx.stroke();
+
+    // World-to-radar heading-up projection.
+    const cosY = Math.cos(state.yaw);
+    const sinY = Math.sin(state.yaw);
+    function toRadar(wp) {
+      const dx = wp[0] - state.pos[0];
+      const dz = wp[2] - state.pos[2];
+      // Local right = (cosY, sinY), local forward = (sinY, -cosY)
+      const rx = dx * cosY + dz * sinY;
+      const rf = dx * sinY - dz * cosY;
+      return [cx + rx * scale, cy - rf * scale];
+    }
+
+    // Draw RWY 07 strip on radar.
+    const r0 = toRadar(CFG.RUNWAY.threshold);
+    const r1 = toRadar(CFG.RUNWAY.departure);
+    ctx.strokeStyle = '#52ffd6';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(r0[0], r0[1]);
+    ctx.lineTo(r1[0], r1[1]);
+    ctx.stroke();
+
+    // Draw remaining target rings as glowing blips + connecting path.
+    ctx.strokeStyle = 'rgba(255, 200, 87, 0.35)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (let i = state.nextRing; i < CFG.RINGS.length; i++) {
+      const rp = toRadar(CFG.RINGS[i].pos);
+      if (i === state.nextRing) ctx.moveTo(rp[0], rp[1]);
+      else ctx.lineTo(rp[0], rp[1]);
+    }
+    ctx.lineTo(r0[0], r0[1]);
+    ctx.stroke();
+
+    for (let i = state.nextRing; i < CFG.RINGS.length; i++) {
+      const rp = toRadar(CFG.RINGS[i].pos);
+      ctx.fillStyle = i === state.nextRing ? COL_AMBER : COL_CYAN;
+      ctx.beginPath();
+      ctx.arc(rp[0], rp[1], i === state.nextRing ? 4.2 : 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Player jet triangle at center.
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 6);
+    ctx.lineTo(cx - 5, cy + 5);
+    ctx.lineTo(cx + 5, cy + 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = COL_HUD;
+    ctx.font = '700 10px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('HSI RADAR', x + 8, y + 14);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = COL_AMBER;
+    ctx.fillText('RWY 07', x + w - 8, y + 14);
+    ctx.restore();
+  }
+
+  // ---- Lit Twin-Engine & Landing Systems MFD (shared by Chase MFD & Cockpit Right MFD) ----
+  function drawEngineMfd(ctx, x, y, w, h, state, papiWhites) {
+    ctx.save();
+    roundRectPath(ctx, x, y, w, h, 8);
+    ctx.fillStyle = '#07111c';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = COL_HUD;
+    ctx.font = '700 10px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('ENG · SYS', x + 8, y + 14);
+
+    // Twin N1 RPM circular gauges.
+    const rpm = state.fuel > 0 ? Math.round(28 + state.throttle * 76) : 0;
+    const isAB = state.throttle > CFG.AIRCRAFT.afterburnerThreshold;
+    const dialR = Math.min(24, h * 0.21);
+    const dialY = y + h * 0.43;
+    const xs = [x + w * 0.28, x + w * 0.72];
+
+    for (let i = 0; i < 2; i++) {
+      const dx = xs[i];
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(dx, dialY, dialR, Math.PI * 0.75, Math.PI * 2.25);
+      ctx.stroke();
+
+      const frac = M.clamp(rpm / 105, 0, 1);
+      ctx.strokeStyle = isAB ? '#ff8533' : COL_HUD;
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.arc(dx, dialY, dialR, Math.PI * 0.75, Math.PI * (0.75 + frac * 1.5));
+      ctx.stroke();
+
+      ctx.fillStyle = '#eafffa';
+      ctx.font = '700 11px Consolas, "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${rpm}`, dx, dialY + 4);
+      ctx.fillStyle = '#8bb5c4';
+      ctx.font = '600 9px Consolas, "Courier New", monospace';
+      ctx.fillText(`N${i + 1}`, dx, dialY + dialR + 9);
+    }
+
+    // Bottom annunciator row: 3-GREEN GEAR + PAPI 4-LAMP indicator.
+    const rowY = y + h - 22;
+    const gearCol = state.gearDeploy > 0.85 ? '#48f0a0' : (state.gearDown ? COL_AMBER : '#4b5f6e');
+    ctx.fillStyle = gearCol;
+    for (let g = 0; g < 3; g++) {
+      ctx.beginPath();
+      ctx.arc(x + 16 + g * 10, rowY + 6, 3.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.font = '700 9px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = gearCol;
+    ctx.fillText(state.gearDown ? 'GEAR' : 'UP', x + 46, rowY + 9);
+
+    // Mini PAPI lights reflecting live glideslope!
+    for (let p = 0; p < 4; p++) {
+      ctx.fillStyle = p < papiWhites ? '#fff7d6' : '#ff3d3d';
+      ctx.fillRect(x + w - 58 + p * 12, rowY + 2, 8, 8);
+    }
+    ctx.restore();
+  }
+
+  // ---- Chase View Bottom Lit Triple-Instrument Pod ----
+  function drawChaseInstrumentPod(ctx, w, h, state, papiWhites) {
+    const podW = Math.min(540, w * 0.45);
+    const podH = 108;
+    const x0 = (w - podW) * 0.5;
+    const y0 = h - podH - 14;
+    const gap = 10;
+    const cellW = (podW - gap * 2) / 3;
+
+    ctx.save();
+    roundRectPath(ctx, x0 - 10, y0 - 8, podW + 20, podH + 16, 12);
+    ctx.fillStyle = 'rgba(6, 12, 22, 0.72)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.35)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    drawAttitudeGauge(ctx, x0, y0, cellW, podH, state);
+    drawRadarMfd(ctx, x0 + cellW + gap, y0, cellW, podH, state);
+    drawEngineMfd(ctx, x0 + (cellW + gap) * 2, y0, cellW, podH, state, papiWhites);
+    ctx.restore();
+  }
+
+  // ---- Cockpit View Canopy Frame & Lower Lit Glass-Cockpit Panel ----
+  function drawCockpitPanel(ctx, w, h, state, papiWhites) {
+    const panelTop = Math.round(h * 0.67);
+    ctx.save();
+
+    // Swept canopy side struts framing windscreen corners cleanly behind HUD overlays.
+    ctx.strokeStyle = '#101824';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.moveTo(-4, panelTop + 26);
+    ctx.lineTo(w * 0.085, -4);
+    ctx.moveTo(w + 4, panelTop + 26);
+    ctx.lineTo(w * 0.915, -4);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(140, 175, 215, 0.28)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(4, panelTop + 24);
+    ctx.lineTo(w * 0.092, 0);
+    ctx.moveTo(w - 4, panelTop + 24);
+    ctx.lineTo(w * 0.908, 0);
+    ctx.stroke();
+
+    // Curved matte-carbon cockpit glareshield.
+    ctx.beginPath();
+    ctx.moveTo(0, panelTop + 26);
+    ctx.quadraticCurveTo(w * 0.5, panelTop - 34, w, panelTop + 26);
+    ctx.lineTo(w, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    const grad = ctx.createLinearGradient(0, panelTop - 20, 0, h);
+    grad.addColorStop(0, '#182232');
+    grad.addColorStop(0.18, '#0f1623');
+    grad.addColorStop(1, '#080d16');
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Subtle sunlit rim highlight along top of glareshield.
+    ctx.strokeStyle = 'rgba(255, 196, 130, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, panelTop + 26);
+    ctx.quadraticCurveTo(w * 0.5, panelTop - 34, w, panelTop + 26);
+    ctx.stroke();
+
+    // Master caution & landing status light strip centered on glareshield.
+    const stripW = 340;
+    const stripX = (w - stripW) * 0.5;
+    const stripY = panelTop - 4;
+    roundRectPath(ctx, stripX, stripY, stripW, 24, 5);
+    ctx.fillStyle = '#070e18';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.4)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const pills = [
+      { txt: state.stalling ? 'STALL' : 'NORM', on: true, col: state.stalling ? COL_WARN : '#48f0a0' },
+      { txt: state.gearDown ? 'GEAR 3-GRN' : 'GEAR UP', on: state.gearDown, col: '#48f0a0' },
+      { txt: `PAPI ${papiWhites}W/${4 - papiWhites}R`, on: true, col: papiWhites === 2 ? '#48f0a0' : COL_AMBER },
+      { txt: state.airbrake ? 'SPD BRK' : 'FLAPS OK', on: true, col: state.airbrake ? COL_AMBER : COL_CYAN },
+    ];
+    for (let i = 0; i < pills.length; i++) {
+      const px = stripX + 6 + i * 83;
+      roundRectPath(ctx, px, stripY + 3, 78, 18, 3);
+      ctx.fillStyle = pills[i].on ? pills[i].col : 'rgba(255,255,255,0.08)';
+      ctx.fill();
+      ctx.fillStyle = pills[i].on ? '#041218' : '#6d8290';
+      ctx.font = '700 10px Consolas, "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(pills[i].txt, px + 39, stripY + 15);
+    }
+
+    // Three large backlit Glass-Cockpit MFDs filling the lower panel.
+    const mfdY = panelTop + 30;
+    const mfdH = h - mfdY - 14;
+    const totalW = Math.min(920, w * 0.78);
+    const startX = (w - totalW) * 0.5;
+    const gap = 16;
+    const cellW = (totalW - gap * 2) / 3;
+
+    drawAttitudeGauge(ctx, startX, mfdY, cellW, mfdH, state);
+    drawRadarMfd(ctx, startX + cellW + gap, mfdY, cellW, mfdH, state);
+    drawEngineMfd(ctx, startX + (cellW + gap) * 2, mfdY, cellW, mfdH, state, papiWhites);
+    ctx.restore();
+  }
+
+  // ---- Center Event Banner (Ring Perfect / Touchdown Grade / Crash Cause) ----
+  function drawBanner(ctx, w, h, state) {
+    if (state.bannerTimer <= 0 && !state.crashed && !state.landed) return;
+    const y = state.cameraMode === 'cockpit' ? h * 0.16 : h * 0.18;
+    const bw = 460;
+    const bh = 62;
+    const bx = (w - bw) * 0.5;
+    ctx.save();
+    roundRectPath(ctx, bx, y, bw, bh, 10);
+    ctx.fillStyle = 'rgba(7, 15, 26, 0.86)';
+    ctx.fill();
+    ctx.strokeStyle = state.bannerColor || COL_HUD;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = state.bannerColor || COL_HUD;
+    ctx.font = '700 20px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(state.bannerText, w * 0.5, y + 29);
+
+    if (state.bannerSub) {
+      ctx.fillStyle = '#d8f3ec';
+      ctx.font = '600 12px Consolas, "Courier New", monospace';
+      ctx.fillText(state.bannerSub, w * 0.5, y + 50);
+    }
+    ctx.restore();
+  }
+
+  function createHud(canvas) {
+    const ctx = canvas.getContext('2d');
+    function render(state, renderInfo, mouseStick) {
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const target = PHYS.getActiveTarget(state);
+      const papiWhites = renderInfo ? renderInfo.papiWhites : 2;
+
+      // Render cockpit canopy struts & lower panel BEFORE HUD tapes/panels so HUD projects cleanly on top.
+      if (state.cameraMode === 'cockpit') {
+        drawCockpitPanel(ctx, w, h, state, papiWhites);
+      }
+
+      drawHeadingTape(ctx, w, state, target);
+      drawSpeedTape(ctx, w, h, state);
+      drawAltitudeTape(ctx, w, h, state);
+      drawCenterAvionics(ctx, w, h, state, renderInfo ? renderInfo.cam : null, target);
+      drawCornerTelemetry(ctx, w, state);
+
+      if (state.cameraMode !== 'cockpit') {
+        drawChaseInstrumentPod(ctx, w, h, state, papiWhites);
+      }
+
+      // Subtle virtual mouse joystick reticle when actively dragging.
+      if (mouseStick && mouseStick.active) {
+        const cx = w * 0.5;
+        const cy = h * 0.44;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(82, 255, 214, 0.42)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 48, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = COL_AMBER;
+        ctx.beginPath();
+        ctx.arc(cx + mouseStick.x * 46, cy + mouseStick.y * 46, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      drawBanner(ctx, w, h, state);
+    }
+    return { render };
+  }
+
+  global.SKYWARD_HUD = { createHud };
+})(window);
