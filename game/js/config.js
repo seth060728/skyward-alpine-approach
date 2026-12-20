@@ -50,10 +50,10 @@
   const PRESETS = {
     1: {
       name: 'Canyon Chase',
-      pos: [-1240, 56, 349],
+      pos: [-1208, 68, 338],
       yaw: 69 * DEG,
-      pitch: -1.4 * DEG,
-      roll: -10 * DEG,
+      pitch: -2.0 * DEG,
+      roll: -12 * DEG,
       speed: 102,
       throttle: 0.62,
       gearDown: false,
@@ -139,8 +139,8 @@
       maxX: 1450,
       minZ: -1200,
       maxZ: 1200,
-      gridX: 210,
-      gridZ: 160,
+      gridX: 248,
+      gridZ: 204,
     },
     RUNWAY: {
       name: 'RWY 07',

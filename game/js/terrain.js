@@ -27,18 +27,44 @@
 
   function ridgeFbm(x, z, octaves) {
     let sum = 0;
-    let amp = 0.55;
+    let amp = 0.54;
     let freq = 1;
     let weight = 1;
     for (let i = 0; i < octaves; i++) {
-      let n = 1 - Math.abs(valueNoise(x * freq, z * freq) * 2 - 1);
-      n = n * n * weight;
-      weight = M.clamp(n * 1.4, 0.25, 1);
+      const raw = 1 - Math.abs(valueNoise(x * freq, z * freq) * 2 - 1);
+      // Sharper ridge power sculpts crisp alpine aretes instead of rounded clay mounds.
+      let n = Math.pow(raw, 1.55) * weight;
+      weight = M.clamp(n * 1.65, 0.22, 1);
       sum += n * amp;
-      freq *= 2.08;
-      amp *= 0.48;
+      freq *= 2.12;
+      amp *= 0.47;
     }
     return sum;
+  }
+
+  function fbm2(x, z, octaves) {
+    let sum = 0;
+    let amp = 0.5;
+    let freq = 1;
+    for (let i = 0; i < octaves; i++) {
+      sum += valueNoise(x * freq, z * freq) * amp;
+      freq *= 2.07;
+      amp *= 0.5;
+    }
+    return sum;
+  }
+
+  // Faceted alpine horn peak (concave pyramidal profile + radiating ridge buttresses, never a Gaussian dome).
+  function alpineHorn(x, z, px, pz, rx, rz, height, ridgeVal) {
+    const dx = (x - px) / rx;
+    const dz = (z - pz) / rz;
+    const d = Math.hypot(dx, dz);
+    if (d > 2.8) return 0;
+    const ang = Math.atan2(dz, dx);
+    const ribs = 0.84 + 0.16 * Math.abs(Math.cos(ang * 3.0 + px * 0.01)) + 0.12 * Math.sin(ang * 5.0 - pz * 0.01);
+    const falloff = 1 / (1 + Math.pow(d * 1.25, 1.48));
+    const edgeCut = 1 - M.smoothstep(1.9, 2.75, d);
+    return height * falloff * edgeCut * (0.76 + 0.36 * ridgeVal) * ribs;
   }
 
   // Fjord channel centerline Z as a smooth function of X (flows naturally into RWY 07).
@@ -74,27 +100,37 @@
     const bayDist = Math.hypot((x - 420) / 760, (z + 250) / 560);
     const inBay = 1 - M.smoothstep(0.68, 1.18, bayDist);
 
-    // 2. Gentle basalt canyon channel from west into the bay.
+    // 2. Basalt fjord canyon channel from west into the bay (preserved clearance + sculpted coastal coves).
     const cZ = fjordCenterZ(x);
     const distChannel = Math.abs(z - cZ);
     const channelHalfW = x < -200 ? 132 : 175;
-    const canyonMask = M.smoothstep(channelHalfW * 0.72, channelHalfW * 2.55, distChannel);
+    // Outward-only cove & headland modulation breaks straight canyon curtains without narrowing flight clearance.
+    const coveWiggle = (fbm2(x * 0.0048 + 2.3, z * 0.0048 - 1.1, 3) - 0.34) * 58;
+    const effDist = Math.max(0, distChannel - Math.max(0, coveWiggle));
+    const canyonMask = M.smoothstep(channelHalfW * 0.74, channelHalfW * 2.52, effDist);
 
-    // 3. Layered alpine ridge topography.
-    const nLarge = ridgeFbm(x * 0.00145 + 3.1, z * 0.00145 - 1.7, 4);
-    const nDetail = valueNoise(x * 0.0085, z * 0.0085) * 22;
+    // 3. Domain-warped sharp ridged alpine topography + eroded gullies + rocky strata steps.
+    const warpX = (fbm2(x * 0.0016 + 4.2, z * 0.0016 - 2.8, 2) - 0.5) * 235;
+    const warpZ = (fbm2(x * 0.0016 - 3.7, z * 0.0016 + 5.1, 2) - 0.5) * 235;
+    const nLarge = ridgeFbm((x + warpX) * 0.0016 + 3.1, (z + warpZ) * 0.0016 - 1.7, 5);
+    const nSpur = ridgeFbm(x * 0.0052 - 1.9, z * 0.0052 + 2.7, 3);
+    const nCrag = (ridgeFbm(x * 0.0125 + 0.6, z * 0.0125 - 0.8, 2) - 0.34) * 34;
 
-    // Dramatic flanking walls along the canyon + soaring peaks further out.
-    const wallRise = M.smoothstep(channelHalfW * 0.85, channelHalfW * 3.4, distChannel);
-    let h = -22 + canyonMask * (118 + nLarge * 345) + wallRise * nDetail;
+    // Dramatic flanking walls with buttresses, recessed gullies, and coastal pine benches.
+    const wallRise = M.smoothstep(channelHalfW * 0.90, channelHalfW * 3.15, effDist);
+    const rawSlope = canyonMask * (112 + nLarge * 385 + nSpur * 84);
+    const bench = Math.sin(rawSlope * 0.068 + nSpur * 2.6) * 7.5 * M.smoothstep(20, 72, rawSlope);
+    let h = -22 + rawSlope + bench + wallRise * nCrag;
 
-    // Sculpt iconic distant snow peaks framing the canyon & sunset horizon (always masked out of fjord water!).
-    const northPeak = Math.exp(-((x - 480) * (x - 480) + (z + 920) * (z + 920)) / 155000) * 355;
-    const eastPeak = Math.exp(-((x - 1280) * (x - 1280) + (z + 520) * (z + 520)) / 145000) * 330;
-    const westPeak = Math.exp(-((x + 860) * (x + 860) + (z - 640) * (z - 640)) / 120000) * 290;
-    const northCanyonPeak = Math.exp(-((x + 920) * (x + 920) + (z + 40) * (z + 40)) / 95000) * 285;
-    const spurPeak = Math.exp(-((x + 300) * (x + 300) + (z + 430) * (z + 430)) / 78000) * 265;
-    h += canyonMask * (northPeak + eastPeak + westPeak + northCanyonPeak + spurPeak);
+    // Sculpt iconic faceted alpine horn peaks framing the canyon, bay, and sunset horizon.
+    const northPeak = alpineHorn(x, z, 480, -920, 410, 390, 405, nLarge);
+    const eastPeak = alpineHorn(x, z, 1260, -520, 390, 380, 380, nLarge);
+    const sePeak = alpineHorn(x, z, 1180, 420, 360, 360, 315, nSpur);
+    const westPeak = alpineHorn(x, z, -860, 660, 360, 340, 330, nLarge);
+    const northCanyonPeak = alpineHorn(x, z, -920, -60, 320, 310, 315, nLarge);
+    const spurPeak = alpineHorn(x, z, -300, -450, 290, 280, 295, nSpur);
+    const southSpire = alpineHorn(x, z, -240, 620, 310, 310, 290, nLarge);
+    h += canyonMask * (northPeak + eastPeak + sePeak + westPeak + northCanyonPeak + spurPeak + southSpire);
 
     // Carve open bay waters while keeping outer ring of alpine peaks intact.
     h = M.lerp(h, -18, inBay * 0.94);
@@ -106,22 +142,20 @@
       h = M.lerp(h, -16, appFade);
     }
 
-    // 4. Coastal runway terrace island (flat plateau at y = 14m with rocky shoreline drop).
+    // 4. Coastal runway terrace island (flat plateau at y = 14m with rugged rocky shoreline drop).
     const islandX = Math.abs(local.along) / 345;
     const islandZ = Math.abs(local.across - 12) / 108;
     const islandMetric = Math.pow(islandX, 4) + Math.pow(islandZ, 4);
     const islandBlend = 1 - M.smoothstep(0.62, 1.38, islandMetric);
-    const terraceRipple = (1 - M.smoothstep(0.55, 0.95, islandMetric)) * 0;
     if (islandBlend > 0.001) {
-      const targetH = r.elevation + terraceRipple;
-      h = M.lerp(h, targetH, islandBlend);
+      h = M.lerp(h, r.elevation, islandBlend);
     }
 
     return h;
   }
 
   function sampleTerrainNormal(x, z) {
-    const eps = 6.0;
+    const eps = 3.0;
     const hL = sampleTerrainHeight(x - eps, z);
     const hR = sampleTerrainHeight(x + eps, z);
     const hD = sampleTerrainHeight(x, z - eps);
@@ -144,71 +178,79 @@
     };
   }
 
-  // Vertex color classification for 4-layer alpine palette (beach/terrace, conifer green, basalt cliff, alpine snow).
-  function terrainColor(h, ny, x, z) {
-    const n = valueNoise(x * 0.025, z * 0.025);
-    if (h < 2.2) {
-      // Bright coastal pebble & surf shoreline
-      return [0.56, 0.54, 0.49];
-    }
-    const local = worldToRunwayLocal(x, z);
-    const onIsland = Math.abs(local.along) < 340 && Math.abs(local.across - 12) < 105 && h > 11 && h < 16.5;
-    if (onIsland) {
-      // Coastal meadow terrace around runway
-      return [0.23 + n * 0.06, 0.36 + n * 0.07, 0.22 + n * 0.05];
-    }
-    if (h > 122 + n * 22 && ny > 0.56) {
-      // Sunlit alpine snow ridge & high glaciers
-      const s = 0.91 + n * 0.08;
-      return [s, s * 0.98, Math.min(1, s * 1.05)];
-    }
-    if (ny < 0.72) {
-      // Sculpted alpine basalt cliff with subtle snow-dusted upper ledges
-      const rock = 0.28 + n * 0.12;
-      const snowDust = M.smoothstep(105, 190, h) * 0.45;
-      return [
-        M.lerp(rock * 0.96, 0.88, snowDust),
-        M.lerp(rock * 0.98, 0.89, snowDust),
-        M.lerp(rock * 1.14, 0.96, snowDust),
-      ];
-    }
-    if (h > 84 + n * 16) {
-      // High rock & snow transition scree
-      const t = M.smoothstep(84, 132, h);
-      return [
-        M.lerp(0.30, 0.92, t),
-        M.lerp(0.34, 0.91, t),
-        M.lerp(0.40, 0.96, t),
-      ];
-    }
-    // Conifer-covered fjord slopes
-    return [0.15 + n * 0.06, 0.30 + n * 0.08, 0.21 + n * 0.05];
-  }
-
-  // Build indexed terrain grid mesh (interleaved pos3, norm3, col3).
+  // Build indexed terrain grid mesh (interleaved pos3, norm3, masks3 = [ridgeConvexity, islandMask, cavityAO]).
   function buildTerrainMesh() {
     const W = CFG.WORLD;
     const nx = W.gridX;
     const nz = W.gridZ;
+    const stride = nx + 1;
+    const dx = (W.maxX - W.minX) / nx;
+    const dz = (W.maxZ - W.minZ) / nz;
+
+    const heights = new Float32Array((nx + 1) * (nz + 1));
+    for (let iz = 0; iz <= nz; iz++) {
+      const z = M.lerp(W.minZ, W.maxZ, iz / nz);
+      for (let ix = 0; ix <= nx; ix++) {
+        const x = M.lerp(W.minX, W.maxX, ix / nx);
+        heights[iz * stride + ix] = sampleTerrainHeight(x, z);
+      }
+    }
+
     const verts = new Float32Array((nx + 1) * (nz + 1) * 9);
     const indices = new Uint32Array(nx * nz * 6);
 
     let vi = 0;
     for (let iz = 0; iz <= nz; iz++) {
       const z = M.lerp(W.minZ, W.maxZ, iz / nz);
+      const iz0 = Math.max(0, iz - 1);
+      const iz1 = Math.min(nz, iz + 1);
+      const iz2a = Math.max(0, iz - 2);
+      const iz2b = Math.min(nz, iz + 2);
       for (let ix = 0; ix <= nx; ix++) {
         const x = M.lerp(W.minX, W.maxX, ix / nx);
-        const y = sampleTerrainHeight(x, z);
-        const norm = sampleTerrainNormal(x, z);
-        const col = terrainColor(y, norm[1], x, z);
+        const ix0 = Math.max(0, ix - 1);
+        const ix1 = Math.min(nx, ix + 1);
+        const ix2a = Math.max(0, ix - 2);
+        const ix2b = Math.min(nx, ix + 2);
+
+        const y = heights[iz * stride + ix];
+        const hL = heights[iz * stride + ix0];
+        const hR = heights[iz * stride + ix1];
+        const hD = heights[iz0 * stride + ix];
+        const hU = heights[iz1 * stride + ix];
+
+        // Exact central-difference grid normal (preserves crisp alpine ridges & facets).
+        const norm = M.vec3Norm([
+          (hL - hR) / ((ix1 - ix0) * dx),
+          1.0,
+          (hD - hU) / ((iz1 - iz0) * dz),
+        ]);
+
+        // Multi-ring curvature: >0.5 on sharp exposed ridges/peaks, <0.5 in recessed gullies/canyon hollows.
+        const avg1 = (hL + hR + hD + hU) * 0.25;
+        const avg2 = (
+          heights[iz * stride + ix2a] + heights[iz * stride + ix2b] +
+          heights[iz2a * stride + ix] + heights[iz2b * stride + ix]
+        ) * 0.25;
+        const lap = (y - avg1) * 0.65 + (y - avg2) * 0.35;
+        const ridgeConvexity = M.clamp(0.5 + lap * 0.048, 0, 1);
+
+        // Smooth runway island terrace mask so coastal meadow blends cleanly into shoreline rock.
+        const local = worldToRunwayLocal(x, z);
+        const islandMask = (1 - M.smoothstep(295, 348, Math.abs(local.along))) *
+          (1 - M.smoothstep(78, 108, Math.abs(local.across - 12))) *
+          M.smoothstep(11.0, 13.4, y) * (1 - M.smoothstep(15.2, 18.0, y));
+
+        // Ambient occlusion: darken concave gullies and low fjord bases, open up high exposed crests.
+        const cavityAO = M.clamp(0.62 + ridgeConvexity * 0.36 + M.smoothstep(0, 180, y) * 0.14, 0.38, 1.0);
+
         verts[vi++] = x; verts[vi++] = y; verts[vi++] = z;
         verts[vi++] = norm[0]; verts[vi++] = norm[1]; verts[vi++] = norm[2];
-        verts[vi++] = col[0]; verts[vi++] = col[1]; verts[vi++] = col[2];
+        verts[vi++] = ridgeConvexity; verts[vi++] = islandMask; verts[vi++] = cavityAO;
       }
     }
 
     let ii = 0;
-    const stride = nx + 1;
     for (let iz = 0; iz < nz; iz++) {
       for (let ix = 0; ix < nx; ix++) {
         const a = iz * stride + ix;
@@ -220,6 +262,165 @@
       }
     }
     return { vertices: verts, indices, indexCount: indices.length };
+  }
+
+  // Build bathymetry-encoded fjord water mesh (pos3 + waterDepth1) + outer horizon expanse.
+  function buildWaterMesh() {
+    const W = CFG.WORLD;
+    const nx = 210;
+    const nz = 165;
+    const stride = nx + 1;
+    const gridVertCount = (nx + 1) * (nz + 1);
+    const depths = new Float32Array(gridVertCount);
+
+    // 4 outer skirt corners + 4 inner border corners to extend seamlessly to horizon (+-4800m).
+    const skirtVerts = [
+      -4800, 0, -4800, 48,   4800, 0, -4800, 48,   4800, 0,  4800, 48,  -4800, 0,  4800, 48,
+      W.minX, 0, W.minZ, 38, W.maxX, 0, W.minZ, 38, W.maxX, 0, W.maxZ, 38, W.minX, 0, W.maxZ, 38,
+    ];
+    const verts = new Float32Array(gridVertCount * 4 + skirtVerts.length);
+    let vi = 0;
+    for (let iz = 0; iz <= nz; iz++) {
+      const z = M.lerp(W.minZ, W.maxZ, iz / nz);
+      for (let ix = 0; ix <= nx; ix++) {
+        const x = M.lerp(W.minX, W.maxX, ix / nx);
+        const depth = -sampleTerrainHeight(x, z);
+        depths[iz * stride + ix] = depth;
+        verts[vi++] = x;
+        verts[vi++] = 0;
+        verts[vi++] = z;
+        verts[vi++] = depth;
+      }
+    }
+    verts.set(skirtVerts, gridVertCount * 4);
+
+    const idxList = [];
+    for (let iz = 0; iz < nz; iz++) {
+      for (let ix = 0; ix < nx; ix++) {
+        const a = iz * stride + ix;
+        const b = a + 1;
+        const c = a + stride;
+        const d = c + 1;
+        // Skip quads buried deep inside solid mountain interiors to save GPU fillrate.
+        if (depths[a] < -12 && depths[b] < -12 && depths[c] < -12 && depths[d] < -12) continue;
+        idxList.push(a, c, b, b, c, d);
+      }
+    }
+    // Horizon skirt frame (4 trapezoids connecting playable bounds to +-4800m).
+    const o = gridVertCount;
+    const i0 = o + 4, i1 = o + 5, i2 = o + 6, i3 = o + 7;
+    idxList.push(
+      o + 0, i0, o + 1,  o + 1, i0, i1,
+      o + 1, i1, o + 2,  o + 2, i1, i2,
+      o + 2, i2, o + 3,  o + 3, i2, i3,
+      o + 3, i3, o + 0,  o + 0, i3, i0
+    );
+
+    return {
+      vertices: verts,
+      indices: new Uint16Array(idxList),
+      indexCount: idxList.length,
+    };
+  }
+
+  // Build multi-row sculpted distant alpine mountain ranges encircling the fjord (smooth ridges, zero flat pyramids).
+  function buildFarMountainsMesh() {
+    const data = [];
+    const rings = [
+      { rInner: 1780, rOuter: 2950, baseH: 300, peakAmp: 330, segs: 128, rows: 6, seed: 1.3 },
+      { rInner: 2780, rOuter: 4350, baseH: 430, peakAmp: 420, segs: 140, rows: 6, seed: 5.7 },
+    ];
+    const sunAz = Math.atan2(CFG.SUN_DIR[2], CFG.SUN_DIR[0]);
+    const cx = -180, cz = -60;
+
+    function pushV(p, n, conv, ao) {
+      data.push(p[0], p[1], p[2], n[0], n[1], n[2], conv, 0, ao);
+    }
+
+    for (let ri = 0; ri < rings.length; ri++) {
+      const cfg = rings[ri];
+      const rows = cfg.rows;
+      const segs = cfg.segs;
+      const grid = [];
+
+      function sampleFarH(ang, u) {
+        // Radial profile peaks crisply near u = 0.52 with concave alpine slopes down to water on both sides.
+        const profile = Math.pow(Math.sin(u * Math.PI), 1.35);
+        const r = M.lerp(cfg.rInner, cfg.rOuter, u);
+        const x = cx + Math.cos(ang) * r;
+        const z = cz + Math.sin(ang) * r;
+
+        // Open a dramatic golden-sunset saddle near the sun azimuth so low sun beams cut between alpine horns.
+        const dSun = Math.abs(Math.atan2(Math.sin(ang - sunAz), Math.cos(ang - sunAz)));
+        const sunsetPass = 0.44 + 0.56 * M.smoothstep(0.10, 0.46, dSun);
+
+        const rMain = ridgeFbm(x * 0.00105 + cfg.seed, z * 0.00105 - cfg.seed, 5);
+        const rSpur = ridgeFbm(x * 0.0029 - cfg.seed, z * 0.0029 + cfg.seed * 0.7, 3);
+        const horn = Math.pow(1 - Math.abs(Math.sin(ang * (9 + ri * 4) + rMain * 2.2)), 1.7);
+        const h = -24 + profile * (cfg.baseH * 0.42 + (rMain * 0.62 + rSpur * 0.28 + horn * 0.38) * cfg.peakAmp) * sunsetPass;
+        return { x, y: h, z };
+      }
+
+      for (let j = 0; j <= rows; j++) {
+        const u = j / rows;
+        const rowArr = [];
+        for (let i = 0; i <= segs; i++) {
+          const ang = (i / segs) * Math.PI * 2;
+          rowArr.push(sampleFarH(ang, u));
+        }
+        grid.push(rowArr);
+      }
+
+      // Compute smooth vertex normals + ridge convexity across the radial/angular grid.
+      const norms = [];
+      const convs = [];
+      for (let j = 0; j <= rows; j++) {
+        const nRow = [];
+        const cRow = [];
+        const j0 = Math.max(0, j - 1);
+        const j1 = Math.min(rows, j + 1);
+        for (let i = 0; i <= segs; i++) {
+          const i0 = (i - 1 + segs) % segs;
+          const i1 = (i + 1) % segs;
+          const p = grid[j][i];
+          const pL = grid[j][i0], pR = grid[j][i1];
+          const pD = grid[j0][i], pU = grid[j1][i];
+          const tAng = [pR.x - pL.x, pR.y - pL.y, pR.z - pL.z];
+          const tRad = [pU.x - pD.x, pU.y - pD.y, pU.z - pD.z];
+          let n = M.vec3Norm(M.vec3Cross(tRad, tAng));
+          if (n[1] < 0) n = [-n[0], -n[1], -n[2]];
+          const avgY = (pL.y + pR.y + pD.y + pU.y) * 0.25;
+          const conv = M.clamp(0.5 + (p.y - avgY) * 0.022 + (j === Math.round(rows * 0.5) ? 0.18 : 0), 0.12, 0.96);
+          nRow.push(n);
+          cRow.push(conv);
+        }
+        norms.push(nRow);
+        convs.push(cRow);
+      }
+
+      for (let j = 0; j < rows; j++) {
+        for (let i = 0; i < segs; i++) {
+          const a = grid[j][i], b = grid[j][i + 1];
+          const c = grid[j + 1][i], d = grid[j + 1][i + 1];
+          const na = norms[j][i], nb = norms[j][i + 1], nc = norms[j + 1][i], nd = norms[j + 1][i + 1];
+          const ca = convs[j][i], cb = convs[j][i + 1], cc = convs[j + 1][i], cd = convs[j + 1][i + 1];
+          const aoA = M.clamp(0.52 + ca * 0.45, 0.45, 1.0);
+          const aoB = M.clamp(0.52 + cb * 0.45, 0.45, 1.0);
+          const aoC = M.clamp(0.52 + cc * 0.45, 0.45, 1.0);
+          const aoD = M.clamp(0.52 + cd * 0.45, 0.45, 1.0);
+
+          pushV([a.x, a.y, a.z], na, ca, aoA);
+          pushV([c.x, c.y, c.z], nc, cc, aoC);
+          pushV([b.x, b.y, b.z], nb, cb, aoB);
+
+          pushV([b.x, b.y, b.z], nb, cb, aoB);
+          pushV([c.x, c.y, c.z], nc, cc, aoC);
+          pushV([d.x, d.y, d.z], nd, cd, aoD);
+        }
+      }
+    }
+
+    return { vertices: new Float32Array(data), vertexCount: data.length / 9 };
   }
 
   // Geometry push helper for non-indexed flat/lit triangles (pos3, norm3, col3).
@@ -384,7 +585,7 @@
     };
   }
 
-  // Deterministic low-poly conifer pine forest on coastal slopes and canyon ledges.
+  // Deterministic 2-tier low-poly conifer pine forest clustered on canyon benches, foothills, and island rim.
   function buildForestMesh() {
     const mb = createMeshBuilder();
     const W = CFG.WORLD;
@@ -394,44 +595,104 @@
       return seed / 4294967296;
     }
 
-    const trunkCol = [0.28, 0.19, 0.13];
-    for (let i = 0; i < 1100; i++) {
-      const x = M.lerp(W.minX + 120, W.maxX - 120, rand());
-      const z = M.lerp(W.minZ + 120, W.maxZ - 120, rand());
-      const y = sampleTerrainHeight(x, z);
-      if (y < 6 || y > 118) continue;
-      const norm = sampleTerrainNormal(x, z);
-      if (norm[1] < 0.78) continue;
+    const trunkCol = [0.24, 0.16, 0.11];
+    let placed = 0;
+    const maxTrees = 3200;
 
-      // Keep runway island deck & apron completely clear.
-      const local = worldToRunwayLocal(x, z);
-      if (Math.abs(local.along) < 310 && Math.abs(local.across - 12) < 92) continue;
+    function addPine(x, y, z, scale, frost, tone) {
+      const r1 = scale * 0.45;
+      const r2 = scale * 0.31;
+      const darkBase = [0.065 * tone, 0.19 * tone, 0.13 * tone];
+      const upperCol = [
+        M.lerp(0.15 * tone, 0.78, frost),
+        M.lerp(0.35 * tone, 0.83, frost),
+        M.lerp(0.18 * tone, 0.89, frost),
+      ];
 
-      const scale = 6.5 + rand() * 7.5;
-      const r = scale * 0.44;
-      const shade = 0.78 + rand() * 0.36;
-      const leafCol = [0.09 * shade, 0.24 * shade, 0.15 * shade];
+      // Lower spruce skirt (4-sided pyramid).
+      const midTop = [x, y + scale * 0.98, z];
+      const b0 = [x - r1, y + scale * 0.22, z - r1];
+      const b1 = [x + r1, y + scale * 0.22, z - r1];
+      const b2 = [x + r1, y + scale * 0.22, z + r1];
+      const b3 = [x - r1, y + scale * 0.22, z + r1];
+      mb.pushTri(midTop, b1, b0, darkBase);
+      mb.pushTri(midTop, b2, b1, darkBase);
+      mb.pushTri(midTop, b3, b2, darkBase);
+      mb.pushTri(midTop, b0, b3, darkBase);
 
-      // 4-sided low-poly conifer pyramid + trunk base (fast, crisp alpine silhouette).
-      const top = [x, y + scale * 1.45, z];
-      const b0 = [x - r, y + scale * 0.25, z - r];
-      const b1 = [x + r, y + scale * 0.25, z - r];
-      const b2 = [x + r, y + scale * 0.25, z + r];
-      const b3 = [x - r, y + scale * 0.25, z + r];
-      mb.pushTri(top, b1, b0, leafCol);
-      mb.pushTri(top, b2, b1, leafCol);
-      mb.pushTri(top, b3, b2, leafCol);
-      mb.pushTri(top, b0, b3, leafCol);
+      // Upper sunlit conifer crown (rotated 45 deg for fuller silhouette).
+      const top = [x, y + scale * 1.56, z];
+      const u0 = [x, y + scale * 0.72, z - r2 * 1.35];
+      const u1 = [x + r2 * 1.35, y + scale * 0.72, z];
+      const u2 = [x, y + scale * 0.72, z + r2 * 1.35];
+      const u3 = [x - r2 * 1.35, y + scale * 0.72, z];
+      mb.pushTri(top, u1, u0, upperCol);
+      mb.pushTri(top, u2, u1, upperCol);
+      mb.pushTri(top, u3, u2, upperCol);
+      mb.pushTri(top, u0, u3, upperCol);
 
-      const tr = r * 0.22;
+      // Compact trunk base.
+      const tr = r1 * 0.18;
       mb.pushQuad(
-        [x - tr, y - 1, z - tr],
-        [x + tr, y - 1, z - tr],
-        [x + tr, y + scale * 0.3, z - tr],
-        [x - tr, y + scale * 0.3, z - tr],
+        [x - tr, y - 1.2, z - tr],
+        [x + tr, y - 1.2, z - tr],
+        [x + tr, y + scale * 0.30, z - tr],
+        [x - tr, y + scale * 0.30, z - tr],
         trunkCol
       );
+      placed++;
     }
+
+    function tryPlace(x, z, scaleMin, scaleSpan) {
+      if (placed >= maxTrees) return;
+      const y = sampleTerrainHeight(x, z);
+      if (y < 3.2 || y > 106) return;
+      const norm = sampleTerrainNormal(x, z);
+      const minNy = y < 58 ? 0.45 : 0.56;
+      if (norm[1] < minNy) return;
+
+      // Keep runway deck, apron, and approach corridor strictly clear of trees.
+      const local = worldToRunwayLocal(x, z);
+      if (Math.abs(local.along) < 305 && Math.abs(local.across - 12) < 76) return;
+      if (local.along < -250 && local.along > -680 && Math.abs(local.across) < 55) return;
+
+      // Natural conifer clustering (groves separated by alpine meadows & rocky outcrops).
+      const grove = valueNoise(x * 0.011 + 4.1, z * 0.011 - 2.3);
+      if (grove < 0.34 && rand() > 0.28) return;
+
+      const scale = scaleMin + rand() * scaleSpan;
+      const frost = M.smoothstep(86, 114, y) * (0.28 + rand() * 0.35);
+      const tone = 0.72 + rand() * 0.52;
+      addPine(x, y, z, scale, frost, tone);
+    }
+
+    // Pass 1: Dense pine groves along fjord canyon ledges & coastal slopes (high visual impact along flight route).
+    for (let i = 0; i < 5200 && placed < 2050; i++) {
+      const x = M.lerp(-1650, 950, rand());
+      const cZ = fjordCenterZ(x);
+      const side = rand() < 0.5 ? -1 : 1;
+      const offset = 115 + Math.pow(rand(), 1.38) * 480;
+      tryPlace(x, cZ + side * offset, 7.5, 8.8);
+    }
+
+    // Pass 2: Broad alpine valley & bay perimeter forest cover.
+    for (let i = 0; i < 4200 && placed < maxTrees; i++) {
+      const x = M.lerp(W.minX + 110, W.maxX - 110, rand());
+      const z = M.lerp(W.minZ + 110, W.maxZ - 110, rand());
+      tryPlace(x, z, 8.0, 9.0);
+    }
+
+    // Pass 3: Scenic coastal pines tucked around the outer edge of the runway island (behind hangars & north shore).
+    for (let i = 0; i < 180; i++) {
+      const along = M.lerp(-280, 290, rand());
+      const side = rand() < 0.45 ? -1 : 1;
+      const across = side > 0 ? M.lerp(76, 102, rand()) : M.lerp(-78, -56, rand());
+      const p = runwayLocalToWorld(along, across, 0);
+      const y = sampleTerrainHeight(p[0], p[2]);
+      if (y < 6 || y > 16) continue;
+      addPine(p[0], y, p[2], 6.2 + rand() * 4.5, 0, 0.85 + rand() * 0.35);
+    }
+
     return mb.build();
   }
 
@@ -496,6 +757,8 @@
     runwayLocalToWorld,
     isOnRunway,
     buildTerrainMesh,
+    buildWaterMesh,
+    buildFarMountainsMesh,
     buildRunwayComplex,
     buildForestMesh,
     buildRingMesh,
