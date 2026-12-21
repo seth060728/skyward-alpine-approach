@@ -132,7 +132,7 @@
     }
   `;
 
-  // ---- 2. Stratified Alpine Rock, Diaclase Fissure & Cornice Snow Terrain Shader (ZERO muddy smear, ZERO clay blobs!) ----
+  // ---- 2. Multi-Scale Fractured Alpine Granite, Diagonal Fault-Block Geology & Crisp Geometry-Driven Snow Shader ----
   const TERRAIN_VS = `
     attribute vec3 aPos;
     attribute vec3 aNorm;
@@ -169,40 +169,102 @@
       return gNoise(p.zy * freq) * w.x + gNoise(p.xz * freq) * w.y + gNoise(p.xy * freq) * w.z;
     }
 
-    // Non-periodic alpine granite & gneiss geology:
-    // (1) steeply folded/tilted tectonic foliation planes (ZERO periodic horizontal zebra stripes!),
-    // (2) vertical-to-diagonal glacial diaclase fissures & couloir rock ribs,
-    // (3) fine angular cleaved granite grain.
-    // Returns vec2(heightRelief, crackOcclusion).
-    vec2 evalGeology(vec3 p, vec3 w, float midFade) {
-      vec3 q = p + vec3(
-        (gNoise(p.xz * 0.0080 + vec2(2.3, -1.7)) - 0.5) * 30.0,
-        (gNoise(p.xz * 0.0105 - vec2(4.1,  3.2)) - 0.5) * 26.0,
-        (gNoise(p.xz * 0.0080 + vec2(-3.5, 2.8)) - 0.5) * 30.0
+    // Fast 2D angular Voronoi fracture field: returns vec2(cellShade, sharpEdgeDist) for cleaved granite blocks & hairline cracks!
+    vec2 voronoiFracture(vec2 p) {
+      vec2 n = floor(p);
+      vec2 f = fract(p);
+      float md1 = 8.0;
+      float md2 = 8.0;
+      float id = 0.0;
+      for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+          vec2 g = vec2(float(i), float(j));
+          vec2 o = hash22(n + g);
+          vec2 r = g + o - f;
+          float d = dot(r, r);
+          if (d < md1) {
+            md2 = md1;
+            md1 = d;
+            id = o.x;
+          } else if (d < md2) {
+            md2 = d;
+          }
+        }
+      }
+      float edge = sqrt(md2) - sqrt(md1);
+      return vec2(id, edge);
+    }
+
+    // Triplanar angular granite fracture (uses the 2 dominant axes for crisp cliff detail at 60fps+).
+    vec2 triVoronoi(vec3 p, vec3 w, float freq) {
+      vec2 vx = voronoiFracture(p.zy * freq);
+      vec2 vz = voronoiFracture(p.xy * freq);
+      vec2 vy = voronoiFracture(p.xz * freq);
+      return vx * w.x + vy * w.y + vz * w.z;
+    }
+
+    // Matches terrain.js sampleFaultOffset(x, z): 3 oblique tectonic fault lines offsetting rock lithology & carving sharp fault scarps!
+    vec2 evalFaultZone(vec2 wp) {
+      float w1 = (gNoise(wp * 0.0018 + vec2(2.1, -1.4)) - 0.5) * 195.0;
+      float w2 = (gNoise(wp * 0.0021 + vec2(-3.4, 2.7)) - 0.5) * 170.0;
+      float d1 = wp.x * 0.78 + wp.y * 0.62 + 310.0 + w1;
+      float d2 = wp.x * 0.56 - wp.y * 0.83 - 260.0 + w2;
+      float d3 = wp.x * 0.92 - wp.y * 0.39 + 760.0 + w1 * 0.7;
+      float slip =
+        (smoothstep(-26.0, 26.0, d1) - 0.5) * 44.0 +
+        (smoothstep(-22.0, 22.0, d2) - 0.5) * -38.0 +
+        (smoothstep(-30.0, 30.0, d3) - 0.5) * 32.0;
+      float crush = max(
+        max(exp(-pow(d1 / 12.0, 2.0)), exp(-pow(d2 / 11.0, 2.0))),
+        exp(-pow(d3 / 14.0, 2.0))
+      );
+      return vec2(slip, crush);
+    }
+
+    // Non-periodic isotropic tilted alpine granite & fault-block geology (ZERO black sharpie-cracks, ZERO vertical stretching!):
+    // Returns vec4(heightRelief, naturalCrevice, blockTone, faultShelf).
+    vec4 evalGeology(vec3 p, vec3 w, float midFade, float nearFade) {
+      vec2 fz = evalFaultZone(p.xz);
+      float faultSlip = fz.x;
+      float faultCrush = fz.y;
+
+      // Steeply tilted (~25 deg tectonic dip) isotropic coordinates so granite cleavage cuts diagonally across cliffs with ZERO vertical stretching!
+      vec3 qTilt = vec3(
+        p.x * 0.906 - (p.y + faultSlip) * 0.422,
+        p.x * 0.422 + (p.y + faultSlip) * 0.906,
+        p.z
       );
 
-      // Tilted non-periodic folded metamorphic foliation (rotated ~28 deg so bedding never forms horizontal stripes!).
-      vec3 qFold = vec3(
-        q.x * 0.88 - q.y * 0.47,
-        q.x * 0.47 + q.y * 0.88,
-        q.z
+      // Scale 1 (Meso ~28m): Broad angular cleaved granite buttress blocks (isotropic, never vertically stretched).
+      vec2 vMacro = triVoronoi(qTilt, w, 0.034);
+      float crackMacro = 1.0 - smoothstep(0.03, 0.16, vMacro.y);
+
+      // Scale 2 (Fine ~8.5m): Rotated secondary fractured granite slabs & oblique diaclase joints (isotropic!).
+      vec3 qJoint = vec3(
+        p.x * 0.88 + p.y * 0.34,
+        p.y * 0.92 - p.x * 0.24,
+        p.z * 0.92 - p.y * 0.22
       );
-      float folMacro = 1.0 - abs(triNoise(qFold * vec3(0.45, 1.15, 0.45), w, 0.019) * 2.0 - 1.0);
-      float folMeso  = 1.0 - abs(triNoise(qFold * vec3(0.65, 1.35, 0.65) + vec3(9.2, -4.1, 7.3), w, 0.056) * 2.0 - 1.0);
-      float rockLedge = folMacro * folMacro * 0.58 + folMeso * folMeso * 0.42 * (0.35 + 0.65 * midFade);
+      vec2 vFine = triVoronoi(qJoint + vec3(7.3, -4.1, 9.2), w, 0.115);
+      float crackFine = (1.0 - smoothstep(0.03, 0.18, vFine.y)) * (0.30 + 0.70 * midFade);
 
-      // Steep vertical-to-diagonal tectonic diaclase joints & granite buttress cracks cutting cleanly across foliation!
-      vec3 qJoint = vec3(q.x * 0.96 + q.y * 0.14, q.y * 0.24, q.z * 0.96 - q.y * 0.12);
-      float jMacro = 1.0 - abs(triNoise(qJoint, w, 0.022) * 2.0 - 1.0);
-      float jMeso  = 1.0 - abs(triNoise(qJoint + vec3(13.7, -5.2, 8.1), w, 0.068) * 2.0 - 1.0);
-      float joints = jMacro * jMacro * 0.56 + jMeso * jMeso * 0.44 * (0.35 + 0.65 * midFade);
+      // Scale 3 (Micro ~2.4m): Fine crystalline rock cleavage & micro-spall grain.
+      float rMicro = 1.0 - abs(triNoise(p + vec3(-3.7, 8.2, 4.9), w, 0.44) * 2.0 - 1.0);
+      float crackMicro = pow(rMicro, 3.0) * nearFade;
 
-      // High-frequency fractured angular rock micro-grain.
-      float grain = triNoise(p - vec3(5.2, 11.4, -8.3), w, 0.175) * (0.30 + 0.70 * midFade);
+      // Subtle diagonal fault-scarp shelf signal where tectonic slip steps the rock mass.
+      float faultShelf = faultCrush * 0.55;
 
-      float relief = rockLedge * 0.46 + (1.0 - joints) * 0.36 + grain * 0.18;
-      float crevice = clamp(pow(joints, 1.65) * 0.72 + pow(1.0 - folMacro, 2.2) * 0.28, 0.0, 1.0);
-      return vec2(relief, crevice);
+      float relief =
+        vMacro.x * 0.40 +
+        smoothstep(0.0, 0.30, vMacro.y) * 0.22 +
+        vFine.x * 0.24 * (0.35 + 0.65 * midFade) +
+        smoothstep(0.0, 0.32, vFine.y) * 0.14 * (0.35 + 0.65 * midFade);
+
+      // Controlled natural rock-shadow crevices (subtle recessed seams in granite, NEVER harsh pitch-black ink lines!).
+      float crevice = clamp(crackMacro * 0.32 + crackFine * 0.26 + crackMicro * 0.16 + faultCrush * 0.24, 0.0, 0.78);
+      float blockTone = clamp(vMacro.x * 0.58 + vFine.x * 0.42, 0.0, 1.0);
+      return vec4(relief, crevice, blockTone, faultShelf);
     }
 
     void main() {
@@ -224,186 +286,194 @@
         smoothstep(0.0, 0.035, wmUV.y) * (1.0 - smoothstep(0.965, 1.0, wmUV.y));
       vec4 wm = texture2D(uWorldMap, clamp(wmUV, 0.002, 0.998));
 
-      float farSunVis = smoothstep(-0.10, 0.34, dot(geoN, L)) * (0.48 + 0.52 * ridgeBoost);
+      float farSunVis = smoothstep(-0.14, 0.32, dot(geoN, L)) * (0.42 + 0.58 * ridgeBoost);
       float sunVis = uIsFarRange > 0.5 ? farSunVis : mix(farSunVis, wm.r, inBounds);
-      float skyAO  = uIsFarRange > 0.5 ? clamp(0.42 + ridgeBoost * 0.54, 0.32, 1.0) : mix(cavityAO, wm.g, inBounds);
-      float snowTrap = uIsFarRange > 0.5 ? clamp(0.55 - ridgeBoost * 0.32, 0.15, 0.85) : mix(0.5, wm.a, inBounds);
+      float skyAO  = uIsFarRange > 0.5 ? clamp(0.38 + ridgeBoost * 0.58, 0.26, 1.0) : mix(cavityAO, wm.g, inBounds);
+      float snowTrap = uIsFarRange > 0.5 ? clamp(0.52 - ridgeBoost * 0.34, 0.14, 0.86) : mix(0.5, wm.a, inBounds);
 
       // Analytic RWY 07 island plateau mask.
       vec2 rRel = wp - uRwyCenter.xz;
       float rAlong = dot(rRel, uRwyDir);
       float rAcross = dot(rRel, uRwyRight);
-      float islandMask = (1.0 - smoothstep(294.0, 336.0, abs(rAlong))) *
-        (1.0 - smoothstep(74.0, 102.0, abs(rAcross - 12.0))) *
-        smoothstep(11.4, 13.5, p.y) * (1.0 - smoothstep(15.2, 18.2, p.y)) * (1.0 - uIsFarRange);
+      float islandMask = (1.0 - smoothstep(286.0, 322.0, abs(rAlong))) *
+        (1.0 - smoothstep(70.0, 96.0, abs(rAcross - 12.0))) *
+        smoothstep(11.6, 13.6, p.y) * (1.0 - smoothstep(15.2, 18.2, p.y)) * (1.0 - uIsFarRange);
 
-      vec3 tw = pow(abs(geoN), vec3(3.5));
+      vec3 tw = pow(abs(geoN), vec3(4.2));
       tw = tw / (tw.x + tw.y + tw.z + 0.0001);
 
-      float midFade  = 1.0 - smoothstep(420.0, 2600.0, dist);
-      float nearFade = 1.0 - smoothstep(120.0, 880.0, dist);
+      // Distance-filtered 5-octave multi-scale detail attenuation (crisp mineral grit up close, zero aliasing far away!).
+      float midFade   = 1.0 - smoothstep(380.0, 2200.0, dist);
+      float nearFade  = 1.0 - smoothstep(95.0, 760.0, dist);
+      float closeFade = 1.0 - smoothstep(35.0, 320.0, dist);
 
-      float nMacro  = fbm3(wp * 0.0028 + vec2(3.1, -4.7));
-      float nCoarse = fbm3(wp * 0.0095 - vec2(1.8, 2.9));
-      float triMed  = triNoise(p + vec3(4.2, -7.1, 3.8), tw, 0.044);
-      float triFine = triNoise(p - vec3(8.5, 3.3, -6.2), tw, 0.155) * (0.35 + 0.65 * midFade);
-      float triMicro = triNoise(p + vec3(2.1, -5.7, 9.4), tw, 0.38) * nearFade;
+      float nMacro   = fbm3(wp * 0.0024 + vec2(3.1, -4.7));
+      float nCoarse  = fbm3(wp * 0.0082 - vec2(1.8, 2.9));
+      float triFine  = triNoise(p - vec3(8.5, 3.3, -6.2), tw, 0.36) * (0.20 + 0.80 * midFade);
+      float triMicro = triNoise(p + vec3(2.1, -5.7, 9.4), tw, 1.25) * nearFade;
+      float triGrit  = triNoise(p - vec3(6.3, 4.1, 1.9), tw, 3.40) * closeFade;
 
-      // Analytical triplanar gradient normal from stratified bedrock + vertical diaclase joints (crisp close-up cliff faces!).
-      vec2 geo0 = evalGeology(p, tw, midFade);
-      float rockRel = geo0.x;
-      float crevice = geo0.y * (0.42 + 0.58 * midFade);
+      vec4 geo0 = evalGeology(p, tw, midFade, nearFade);
+      float rockRel   = geo0.x;
+      float crevice   = geo0.y * (0.48 + 0.52 * midFade);
+      float blockTone = geo0.z;
 
-      float eps = mix(1.4, 7.0, clamp(dist / 2200.0, 0.0, 1.0));
-      float rx = evalGeology(p + vec3(eps, 0.0, 0.0), tw, midFade).x - evalGeology(p - vec3(eps, 0.0, 0.0), tw, midFade).x;
-      float ry = evalGeology(p + vec3(0.0, eps, 0.0), tw, midFade).x - evalGeology(p - vec3(0.0, eps, 0.0), tw, midFade).x;
-      float rz = evalGeology(p + vec3(0.0, 0.0, eps), tw, midFade).x - evalGeology(p - vec3(0.0, 0.0, eps), tw, midFade).x;
+      // Crisp finite-difference angular rock facet normal + high-frequency crystalline granite micro-bump!
+      float eps = mix(0.55, 4.2, clamp(dist / 1900.0, 0.0, 1.0));
+      float rx = evalGeology(p + vec3(eps, 0.0, 0.0), tw, midFade, nearFade).x - evalGeology(p - vec3(eps, 0.0, 0.0), tw, midFade, nearFade).x;
+      float ry = evalGeology(p + vec3(0.0, eps, 0.0), tw, midFade, nearFade).x - evalGeology(p - vec3(0.0, eps, 0.0), tw, midFade, nearFade).x;
+      float rz = evalGeology(p + vec3(0.0, 0.0, eps), tw, midFade, nearFade).x - evalGeology(p - vec3(0.0, 0.0, eps), tw, midFade, nearFade).x;
 
-      // Wind-carved alpine snow sastrugi & snow-flute ripples.
-      vec2 windUV = vec2(wp.x * 0.095 + wp.y * 0.036, wp.y * 0.025 - wp.x * 0.016);
-      float sastrugiX = (gNoise(windUV + vec2(0.28, 0.0)) - gNoise(windUV - vec2(0.28, 0.0))) * nearFade;
-      float sastrugiZ = (gNoise(windUV + vec2(0.0, 0.28)) - gNoise(windUV - vec2(0.0, 0.28))) * nearFade;
+      float mEps = 0.24;
+      float mx = (triNoise(p + vec3(mEps, 0.0, 0.0), tw, 1.25) - triNoise(p - vec3(mEps, 0.0, 0.0), tw, 1.25)) * nearFade * 0.42;
+      float my = (triNoise(p + vec3(0.0, mEps, 0.0), tw, 1.25) - triNoise(p - vec3(0.0, mEps, 0.0), tw, 1.25)) * nearFade * 0.38;
+      float mz = (triNoise(p + vec3(0.0, 0.0, mEps), tw, 1.25) - triNoise(p - vec3(0.0, 0.0, mEps), tw, 1.25)) * nearFade * 0.42;
 
-      float rockSteep = smoothstep(0.88, 0.36, geoN.y);
-      float distKeep = mix(0.62 + 0.38 * midFade, 0.90, uIsFarRange);
-      float bumpAmp = (0.76 + rockSteep * 1.95) * distKeep;
-      vec3 rockN = normalize(geoN + vec3(rx, ry * 0.88, rz) * bumpAmp);
-      vec3 snowN = normalize(geoN + vec3(rx * mix(0.32, 0.65, uIsFarRange) + sastrugiX * 0.26, ry * 0.24, rz * mix(0.32, 0.65, uIsFarRange) + sastrugiZ * 0.26) * distKeep);
+      vec2 windUV = vec2(wp.x * 0.16 + wp.y * 0.055, wp.y * 0.040 - wp.x * 0.024);
+      float sastrugiX = (gNoise(windUV + vec2(0.22, 0.0)) - gNoise(windUV - vec2(0.22, 0.0))) * nearFade;
+      float sastrugiZ = (gNoise(windUV + vec2(0.0, 0.22)) - gNoise(windUV - vec2(0.0, 0.22))) * nearFade;
 
-      float effNy = mix(geoN.y, rockN.y, 0.44);
+      float rockSteep = smoothstep(0.90, 0.32, geoN.y);
+      float distKeep = mix(0.66 + 0.34 * midFade, 0.92, uIsFarRange);
+      float bumpAmp = (0.58 + rockSteep * 1.42) * distKeep;
+      vec3 rockN = normalize(geoN + vec3(rx * bumpAmp + mx, ry * bumpAmp * 0.85 + my, rz * bumpAmp + mz));
+      vec3 snowN = normalize(geoN + vec3(rx * mix(0.18, 0.50, uIsFarRange) + sastrugiX * 0.26 + mx * 0.45, ry * 0.16 + my * 0.35, rz * mix(0.18, 0.50, uIsFarRange) + sastrugiZ * 0.26 + mz * 0.45) * distKeep);
 
-      // 1. Stratified Alpine Granite, Dark Metamorphic Gneiss & Warm Oxidized Mineral Strata Bands (strictly matte!).
-      vec3 darkSlate   = vec3(0.135, 0.148, 0.192);
-      vec3 midGranite  = vec3(0.275, 0.282, 0.315);
-      vec3 paleQuartz  = vec3(0.455, 0.435, 0.410);
-      vec3 warmOchre   = vec3(0.460, 0.365, 0.285);
-      float strataTone = smoothstep(0.22, 0.78, rockRel);
-      vec3 rockCol = mix(darkSlate, midGranite, clamp(strataTone * 0.56 + triMed * 0.44, 0.0, 1.0));
-      rockCol = mix(rockCol, paleQuartz, smoothstep(0.54, 0.86, strataTone) * 0.42 + smoothstep(0.56, 0.86, ridgeBoost) * 0.28);
-      rockCol = mix(rockCol, warmOchre, smoothstep(0.56, 0.84, nMacro * 0.55 + strataTone * 0.45) * 0.24);
-      rockCol *= 0.82 + 0.34 * triFine + 0.20 * (triMicro - 0.5);
-      // Darken horizontal bedding recesses & vertical diaclase cracks sharply so cliffs look chiseled & readable!
-      rockCol *= 1.0 - crevice * 0.50;
+      // 1. Readable Cold Fractured Alpine Granite, Blue-Grey Gneiss & Silver-Quartz (lifted shadows — ZERO crushed black or brown mud!).
+      vec3 darkSlate   = vec3(0.175, 0.194, 0.242);
+      vec3 coldGranite = vec3(0.305, 0.324, 0.366);
+      vec3 paleQuartz  = vec3(0.495, 0.504, 0.524);
+      vec3 coolMineral = vec3(0.365, 0.356, 0.348);
+      vec3 rockCol = mix(darkSlate, coldGranite, smoothstep(0.14, 0.82, blockTone));
+      rockCol = mix(rockCol, paleQuartz, smoothstep(0.56, 0.88, blockTone * 0.58 + ridgeBoost * 0.42) * 0.46);
+      rockCol = mix(rockCol, coolMineral, smoothstep(0.56, 0.88, nMacro) * 0.20);
+      // Multi-scale crystalline mineral granite grit (crisp fine stone surface up close, never smooth clay!).
+      rockCol *= 0.86 + 0.18 * (triFine - 0.5) + 0.22 * (triMicro - 0.5) + 0.18 * (triGrit - 0.5);
+      rockCol *= 1.0 - crevice * 0.30;
 
-      // 2. Angular Alluvial Talus & Scree Fans below cliffs.
-      float talusSig = smoothstep(0.52, 0.76, erosionSig) * smoothstep(0.38, 0.74, geoN.y);
-      float highScree = smoothstep(70.0 + nCoarse * 20.0, 114.0 + nCoarse * 18.0, p.y);
+      // 2. Angular Cold-Grey Alluvial Talus & Scree Fans below cliffs.
+      float talusSig = smoothstep(0.52, 0.76, erosionSig) * smoothstep(0.36, 0.76, geoN.y);
+      float highScree = smoothstep(70.0 + nCoarse * 18.0, 114.0 + nCoarse * 16.0, p.y);
       float screeMix = clamp(max(talusSig * 0.88, highScree), 0.0, 1.0);
-      vec3 screeCol = mix(vec3(0.21, 0.22, 0.255), vec3(0.39, 0.375, 0.365), triFine * 0.62 + triMed * 0.38);
-      screeCol *= 0.84 + 0.32 * (triMicro - 0.5);
+      vec3 screeCol = mix(vec3(0.210, 0.228, 0.268), vec3(0.388, 0.395, 0.412), blockTone * 0.50 + triFine * 0.50);
+      screeCol *= 0.86 + 0.24 * (triMicro - 0.5) + 0.18 * (triGrit - 0.5);
 
-      // 3. Boreal Forest Moss Floor -> Subalpine Heather Meadow.
-      float groveDapple = gNoise(wp * 0.068 + vec2(nCoarse * 2.2, -nCoarse * 1.9));
-      vec3 mossFloor   = vec3(0.075, 0.140, 0.100);
-      vec3 alpinePine  = vec3(0.135, 0.230, 0.130);
-      vec3 heatherGold = vec3(0.295, 0.285, 0.150);
-      vec3 forestCol = mix(mossFloor, alpinePine, groveDapple * 0.58 + triMed * 0.42);
-      float subAlpine = smoothstep(42.0, 84.0, p.y) * smoothstep(0.34, 0.72, nCoarse);
-      forestCol = mix(forestCol, heatherGold, subAlpine * 0.64);
-      forestCol *= 0.84 + 0.32 * triFine;
+      // 3. Boreal Forest Moss Floor -> Subalpine Tundra/Heather.
+      float groveDapple = gNoise(wp * 0.092 + vec2(nCoarse * 2.0, -nCoarse * 1.7));
+      vec3 mossFloor   = vec3(0.068, 0.132, 0.096);
+      vec3 alpinePine  = vec3(0.125, 0.214, 0.126);
+      vec3 heatherGold = vec3(0.255, 0.250, 0.155);
+      vec3 forestCol = mix(mossFloor, alpinePine, groveDapple * 0.55 + triFine * 0.45);
+      float subAlpine = smoothstep(40.0, 78.0, p.y) * smoothstep(0.34, 0.72, nCoarse);
+      forestCol = mix(forestCol, heatherGold, subAlpine * 0.58);
+      forestCol *= 0.86 + 0.20 * (triFine - 0.5) + 0.16 * (triMicro - 0.5);
 
       vec3 vegCol = mix(forestCol, screeCol, screeMix);
 
-      // Crisp slope + carved bedrock couloir transition between forest/scree and stratified granite cliffs.
-      float carvedGully = smoothstep(0.47, 0.24, erosionSig) * 0.28;
-      float cliffMix = smoothstep(0.80, 0.54, effNy + (triMed - 0.5) * 0.10 - carvedGully);
+      // Crisp slope + eroded bedrock gully transition between forest/scree and fractured granite walls.
+      float effSlopeY = mix(geoN.y, rockN.y, 0.24);
+      float carvedGully = smoothstep(0.47, 0.24, erosionSig) * 0.26;
+      float cliffMix = smoothstep(0.81, 0.58, effSlopeY + (blockTone - 0.5) * 0.06 - carvedGully);
       vec3 slopeCol = mix(vegCol, rockCol, cliffMix);
 
-      // 4. Coherent Slope + Cirque + Couloir-Driven Alpine Snowfields (ZERO horizontal barcode/zebra stripes!).
-      // Large organic wind-drifted snowfields settle on upper ridges, cirque bowls & couloir chutes while dark fractured rock ribs break cleanly through steep faces!
-      float inCouloir = clamp((0.50 - erosionSig) * 2.1 + (snowTrap - 0.50) * 1.4, 0.0, 1.0);
-      float driftPatch = fbm3(wp * 0.0068 + vec2(p.y * 0.003, -p.y * 0.002));
-      float snowLineAlt = mix(72.0, 112.0, uIsFarRange) + (nMacro - 0.5) * 38.0 + (nCoarse - 0.5) * 24.0 - inCouloir * 34.0;
-      float farRockRibs = uIsFarRange * smoothstep(0.38, 0.76, crevice + (1.0 - rockRel) * 0.42) * 0.34;
-      float snowSlope = smoothstep(0.47, 0.65, effNy + (driftPatch - 0.48) * 0.24 + inCouloir * 0.20 - crevice * 0.22 - farRockRibs);
-      float snowBand = smoothstep(snowLineAlt - 12.0, snowLineAlt + 22.0, p.y) * snowSlope;
-      float summitSnow = smoothstep(148.0 + nMacro * 24.0, 224.0, p.y) * smoothstep(mix(0.32, 0.44, uIsFarRange), mix(0.54, 0.68, uIsFarRange), effNy + (driftPatch - 0.5) * 0.18 - crevice * 0.20 - farRockRibs * 0.80);
-      float corniceSnow = smoothstep(96.0, 162.0, p.y) * smoothstep(0.58, 0.84, ridgeBoost) * smoothstep(0.38, 0.62, geoN.y) * 0.76;
-      float snowAmt = clamp(max(max(snowBand, summitSnow), corniceSnow) * (0.88 + 0.20 * triFine), 0.0, 1.0);
+      // 4. Slope-Accurate Alpine Snowfields: Steep >45 deg cliffs stay BROAD EXPOSED FRACTURED GRANITE;
+      // Snow packs cleanly onto flatter ledges, diagonal fault benches, glacial cirques, couloir chutes & arête cornices (ZERO black ink-cracks on snow!).
+      float inCouloir = clamp((0.50 - erosionSig) * 2.2 + (snowTrap - 0.50) * 1.3, 0.0, 1.0);
+      float snowLineAlt = mix(78.0, 114.0, uIsFarRange) + (nMacro - 0.5) * 40.0 - inCouloir * 34.0;
+      float farRockRibs = uIsFarRange * smoothstep(0.24, 0.72, (1.0 - blockTone) * 0.65 + crevice * 0.45) * 0.32;
 
-      vec3 snowBase = mix(vec3(0.80, 0.84, 0.90), vec3(0.91, 0.91, 0.92), triMed * 0.5 + ridgeBoost * 0.5);
-      snowBase *= 0.93 + 0.11 * (triFine - 0.5) + 0.08 * (triMicro - 0.5);
+      float snowSupport = geoN.y + inCouloir * 0.18 + geo0.w * 0.12 - crevice * 0.10 - farRockRibs + (blockTone - 0.5) * 0.06 + (triFine - 0.5) * 0.04;
+      float snowSlope   = smoothstep(0.61, 0.73, snowSupport);
+      float snowBand    = smoothstep(snowLineAlt - 12.0, snowLineAlt + 22.0, p.y) * snowSlope;
+      float summitSnow  = smoothstep(156.0 + nMacro * 26.0, 236.0, p.y) *
+        smoothstep(mix(0.46, 0.54, uIsFarRange), mix(0.60, 0.68, uIsFarRange), snowSupport);
+      float corniceSnow = smoothstep(106.0, 174.0, p.y) * smoothstep(0.64, 0.85, ridgeBoost) * smoothstep(0.44, 0.64, geoN.y) * 0.78;
+      float snowAmt = clamp(max(max(snowBand, summitSnow), corniceSnow), 0.0, 1.0);
+
+      vec3 snowBase = mix(vec3(0.81, 0.85, 0.92), vec3(0.93, 0.93, 0.94), ridgeBoost * 0.55 + blockTone * 0.45);
+      snowBase *= 0.94 + 0.09 * (triFine - 0.5) + 0.10 * (triMicro - 0.5) + 0.08 * (triGrit - 0.5);
       slopeCol = mix(slopeCol, snowBase, snowAmt);
 
       vec3 N = normalize(mix(rockN, snowN, snowAmt));
 
-      // 5. Wet Dark Basalt Coastal Collar right above fjord water (y = 0..4.4m).
-      float wetShore = (1.0 - smoothstep(0.3, 4.4, p.y + (triMed - 0.5) * 1.6)) * (1.0 - uIsFarRange);
-      vec3 wetBasalt = mix(vec3(0.11, 0.13, 0.165), vec3(0.24, 0.25, 0.27), smoothstep(0.54, 0.86, geoN.y) * 0.55 + triFine * 0.45);
-      slopeCol = mix(slopeCol, wetBasalt, wetShore * 0.80);
+      // 5. Wet Dark Basalt Coastal Collar right above fjord water (y = 0..4.0m).
+      float wetShore = (1.0 - smoothstep(0.2, 4.0, p.y + (blockTone - 0.5) * 1.4)) * (1.0 - uIsFarRange);
+      vec3 wetBasalt = mix(vec3(0.095, 0.115, 0.148), vec3(0.21, 0.225, 0.255), smoothstep(0.54, 0.86, geoN.y) * 0.50 + triFine * 0.50);
+      wetBasalt *= 0.86 + 0.24 * (triMicro - 0.5);
+      slopeCol = mix(slopeCol, wetBasalt, wetShore * 0.82);
 
-      // 6. Rich Mottled Alpine Meadow Tussocks, Dry Golden Grass, Gravel Verge & Steep Basalt Sea-Cliff on RWY 07 Promontory!
+      // 6. Rich Mottled Alpine Meadow Tussocks, Dry Golden Grass, Gravel Verge & Fractured Coastal Basalt Cliffs on RWY 07 Headland!
       float turfMacro  = fbm3(wp * 0.026 + vec2(2.8, -1.5));
-      float turfPatch  = fbm3(wp * 0.085 - vec2(4.2, 2.3));
-      float turfMed    = gNoise(wp * 0.24 + vec2(-3.1, 4.7));
-      float grassBlade = gNoise(wp * 1.55 + vec2(5.4, -2.9)) * nearFade;
-      float pebbleGrn  = gNoise(wp * 3.40 - vec2(1.9, 6.2)) * nearFade;
-      vec3 turfDark   = vec3(0.145, 0.235, 0.120);
+      float turfPatch  = fbm3(wp * 0.090 - vec2(4.2, 2.3));
+      float turfMed    = gNoise(wp * 0.32 + vec2(-3.1, 4.7));
+      float grassBlade = gNoise(wp * 2.10 + vec2(5.4, -2.9)) * nearFade;
+      float pebbleGrn  = gNoise(wp * 4.80 - vec2(1.9, 6.2)) * closeFade;
+      vec3 turfDark   = vec3(0.138, 0.225, 0.118);
       vec3 turfMid    = vec3(0.275, 0.355, 0.165);
-      vec3 turfGold   = vec3(0.485, 0.415, 0.205);
-      vec3 turfEarth  = vec3(0.320, 0.285, 0.220);
-      vec3 meadowCol  = mix(turfDark, turfMid, smoothstep(0.25, 0.78, turfMacro * 0.55 + turfPatch * 0.45));
-      meadowCol = mix(meadowCol, turfGold, smoothstep(0.40, 0.76, turfPatch) * 0.72);
-      meadowCol = mix(meadowCol, turfEarth, smoothstep(0.58, 0.86, turfMed) * 0.34);
+      vec3 turfGold   = vec3(0.495, 0.420, 0.205);
+      vec3 turfEarth  = vec3(0.320, 0.290, 0.225);
+      vec3 meadowCol  = mix(turfDark, turfMid, smoothstep(0.22, 0.76, turfMacro * 0.55 + turfPatch * 0.45));
+      meadowCol = mix(meadowCol, turfGold, smoothstep(0.38, 0.74, turfPatch) * 0.74);
+      meadowCol = mix(meadowCol, turfEarth, smoothstep(0.54, 0.84, turfMed) * 0.38);
       float vergeNoise = (turfMed - 0.5) * 14.0;
       float rwyShoulder = (1.0 - smoothstep(276.0, 326.0, abs(rAlong) + vergeNoise)) *
         (1.0 - smoothstep(20.0, 52.0, abs(rAcross) + vergeNoise * 0.65));
-      float edgeRock = smoothstep(64.0, 96.0, abs(rAcross - 12.0)) + smoothstep(282.0, 330.0, abs(rAlong));
-      vec3 gravelCol = mix(vec3(0.28, 0.28, 0.26), vec3(0.43, 0.41, 0.37), pebbleGrn * 0.6 + turfMed * 0.4);
-      meadowCol = mix(meadowCol, gravelCol, clamp(rwyShoulder * (0.54 + 0.36 * turfMed) + edgeRock * 0.58, 0.0, 0.88));
-      meadowCol *= 0.76 + 0.34 * grassBlade + 0.20 * (pebbleGrn - 0.5);
+      float edgeRock = smoothstep(62.0, 92.0, abs(rAcross - 12.0)) + smoothstep(278.0, 322.0, abs(rAlong));
+      vec3 gravelCol = mix(vec3(0.27, 0.275, 0.265), vec3(0.43, 0.415, 0.38), pebbleGrn * 0.55 + turfMed * 0.45);
+      meadowCol = mix(meadowCol, gravelCol, clamp(rwyShoulder * (0.58 + 0.34 * turfMed) + edgeRock * 0.64, 0.0, 0.90));
+      meadowCol *= 0.78 + 0.30 * grassBlade + 0.20 * (pebbleGrn - 0.5);
       if (islandMask > 0.05) {
-        N = normalize(mix(N, normalize(vec3((grassBlade - 0.5) * 0.34, 1.0, (pebbleGrn - 0.5) * 0.34)), islandMask * 0.76));
+        N = normalize(mix(N, normalize(vec3((grassBlade - 0.5) * 0.32, 1.0, (pebbleGrn - 0.5) * 0.32)), islandMask * 0.76));
       }
 
-      // Exposed dark stratified basalt escarpment around the RWY 07 headland rim (kills smooth green potato look!).
-      float bluffMask = (1.0 - smoothstep(294.0, 362.0, abs(rAlong))) *
-        (1.0 - smoothstep(78.0, 126.0, abs(rAcross - 12.0))) *
-        smoothstep(0.6, 12.2, p.y) * (1.0 - islandMask) * (1.0 - uIsFarRange);
-      vec3 baseCol = mix(slopeCol, rockCol * 1.12, bluffMask * 0.90);
+      // Craggy fractured coastal granite/basalt bluffs around RWY 07 headland (blends naturally with meadow & wet littoral rocks!).
+      float bluffMask = (1.0 - smoothstep(286.0, 390.0, abs(rAlong))) *
+        (1.0 - smoothstep(72.0, 146.0, abs(rAcross - 12.0))) *
+        smoothstep(0.4, 12.6, p.y) * (1.0 - islandMask) * (1.0 - uIsFarRange);
+      vec3 baseCol = mix(slopeCol, rockCol * 1.15, bluffMask * 0.88);
       baseCol = mix(baseCol, meadowCol, islandMask);
 
-      baseCol *= 0.90 + smoothstep(0.54, 0.88, ridgeBoost) * 0.20;
-      float occ = clamp(skyAO * (0.56 + 0.44 * cavityAO) * (1.0 - crevice * 0.32), 0.30, 1.0);
+      baseCol *= 0.91 + smoothstep(0.54, 0.88, ridgeBoost) * 0.18;
+      float occ = clamp(skyAO * (0.60 + 0.40 * cavityAO) * (1.0 - crevice * 0.16), 0.40, 1.0);
 
-      // ---- Golden-Hour Alpine Lighting: Warm Golden Sun vs Luminous Cool Violet-Blue Shadows ----
+      // ---- Golden-Hour Alpine Lighting: Warm Golden Sun vs Luminous Cool Violet-Blue Shadows (readable fractured granite in shadow!) ----
       float ndl = max(dot(N, L), 0.0);
       float directSun = ndl * mix(0.10, 1.0, sunVis);
-      vec3 sunCol = vec3(1.76, 1.12, 0.57);
-      vec3 coolSkyLow  = vec3(0.19, 0.23, 0.44);
-      vec3 coolSkyHigh = vec3(0.35, 0.41, 0.67);
+      vec3 sunCol = vec3(1.86, 1.15, 0.56);
+      vec3 coolSkyLow  = vec3(0.24, 0.29, 0.56);
+      vec3 coolSkyHigh = vec3(0.39, 0.46, 0.76);
       vec3 coolShadow  = mix(coolSkyLow, coolSkyHigh, N.y * 0.5 + 0.5);
-      vec3 bounce = vec3(0.24, 0.17, 0.15) * max(dot(N, vec3(-L.x, 0.34, -L.z)), 0.0) * (0.34 + snowAmt * 0.38);
-      float shadowLift = 0.95 + snowAmt * 0.28 + islandMask * 0.18;
+      vec3 bounce = vec3(0.28, 0.21, 0.19) * max(dot(N, vec3(-L.x, 0.34, -L.z)), 0.0) * (0.36 + snowAmt * 0.42);
+      float shadowLift = 0.98 + snowAmt * 0.24 + islandMask * 0.18;
 
-      vec3 lit = baseCol * (coolShadow * occ * shadowLift + bounce + sunCol * directSun * (0.98 + ridgeBoost * 0.16));
+      vec3 lit = baseCol * (coolShadow * occ * shadowLift + bounce + sunCol * directSun * (1.02 + ridgeBoost * 0.16));
 
-      // Restrained ice-crystal micro-glint on sunlit snow + wet basalt shore sheen (dry rock stays strictly matte!).
+      // Restrained ice-crystal micro-glitter on sunlit snow + wet basalt shore sheen (dry rock stays strictly matte!).
       vec3 H = normalize(L + V);
       float ndh = max(dot(N, H), 0.0);
-      float crystalCell = step(0.86, gNoise(wp * 1.85 + V.xz * 4.8));
-      float snowSparkle = snowAmt * sunVis * nearFade * (pow(ndh, 130.0) * 0.035 + pow(ndh, 280.0) * crystalCell * 0.22);
-      float shoreSpec   = wetShore * sunVis * pow(ndh, 52.0) * 0.18;
+      float crystalA = step(0.86, gNoise(wp * 2.80 + V.xz * 6.8));
+      float crystalB = step(0.89, gNoise(wp * 6.20 - V.xz * 9.8));
+      float snowSparkle = snowAmt * sunVis * nearFade * (pow(ndh, 130.0) * 0.045 + pow(ndh, 240.0) * (crystalA * 0.20 + crystalB * 0.28));
+      float shoreSpec   = wetShore * sunVis * pow(ndh, 56.0) * 0.18;
       lit += sunCol * (snowSparkle + shoreSpec);
 
       // ---- 4-Tier Layered Atmospheric Perspective & Golden-Lavender Valley Mist ----
       float sunAlign = pow(max(dot(-V, L), 0.0), 2.1);
-      vec3 hazeCool = vec3(0.31, 0.35, 0.57);
-      vec3 hazeWarm = vec3(0.96, 0.60, 0.33);
-      vec3 hazeCol  = mix(hazeCool, hazeWarm, sunAlign * 0.82);
+      vec3 hazeCool = vec3(0.30, 0.35, 0.60);
+      vec3 hazeWarm = vec3(0.98, 0.62, 0.35);
+      vec3 hazeCol  = mix(hazeCool, hazeWarm, sunAlign * 0.84);
 
-      // Distinct stepped aerial perspective separation across the 4 receding alpine cordillera tiers!
-      float distDens = uIsFarRange > 0.5 ? 0.00027 : 0.00022;
+      float distDens = uIsFarRange > 0.5 ? 0.00031 : 0.00021;
       float distFog = 1.0 - exp(-dist * distDens);
-      float altClear = clamp(p.y / 660.0, 0.0, 1.0);
-      float aerialFog = distFog * mix(1.0, 0.58, altClear);
+      float altClear = clamp(p.y / 700.0, 0.0, 1.0);
+      float aerialFog = distFog * mix(1.0, 0.54, altClear);
 
-      float heightMist = exp(-max(p.y, 0.0) * 0.0108);
-      float valleyMist = (1.0 - exp(-dist * 0.00046)) * heightMist * 0.56;
+      float heightMist = exp(-max(p.y, 0.0) * 0.0102);
+      float valleyMist = (1.0 - exp(-dist * 0.00050)) * heightMist * 0.60;
       float totalFog = clamp(max(aerialFog, valleyMist), 0.0, 0.86);
 
-      vec3 valleyCol = mix(vec3(0.43, 0.43, 0.65), vec3(1.00, 0.70, 0.45), sunAlign * 0.76);
-      vec3 mixFogCol = mix(hazeCol, valleyCol, clamp(valleyMist * 1.45, 0.0, 0.68));
+      vec3 valleyCol = mix(vec3(0.42, 0.43, 0.68), vec3(1.00, 0.71, 0.46), sunAlign * 0.78);
+      vec3 mixFogCol = mix(hazeCol, valleyCol, clamp(valleyMist * 1.45, 0.0, 0.72));
 
       vec3 finalCol = mix(lit, mixFogCol, totalFog);
       finalCol = acesTone(finalCol * 0.94);
@@ -494,60 +564,72 @@
         specAmt = mix(0.22, 0.07, isPaint);
         envMix = mix(0.12, 0.03, isPaint);
       } else if (uSurfaceMode > 0.5 && uSurfaceMode < 1.5) {
-        // 1: VX-7 Satin Aerospace Composite & Painted Aluminum (crisp wing/stab/fuselage panel grids, rivet micro-grain, wing-root AO, exhaust soot).
-        float pZ1 = smoothstep(0.955, 0.995, abs(sin(vLocalPos.z * 2.45)));
-        float pZ2 = smoothstep(0.968, 0.996, abs(sin(vLocalPos.z * 6.20))) * 0.60;
-        float pX1 = smoothstep(0.960, 0.995, abs(sin(vLocalPos.x * 2.25)));
-        float pX2 = smoothstep(0.972, 0.997, abs(sin(vLocalPos.x * 5.40))) * 0.45;
-        float panelLine = max(max(pZ1, pZ2), max(pX1, pX2)) * 0.16;
-        // Subtle panel-to-panel tonal sheen variance so wing & stabilator skins read as riveted aerospace alloy sheets!
-        float sheetTint = gNoise(floor(vec2(vLocalPos.x * 1.4, vLocalPos.z * 1.1)) + vec2(3.7, 1.9));
-        float rivet = gNoise(vec2(vLocalPos.z * 18.0, vLocalPos.x * 18.0));
-        float metalGrain = gNoise(vec2(vLocalPos.z * 9.0, vLocalPos.x * 4.5));
-        float rootCrease = exp(-abs(abs(vLocalPos.x) - 1.05) * 4.2) * smoothstep(-1.4, 3.6, vLocalPos.z) * smoothstep(0.45, -0.05, abs(vLocalPos.y)) * 0.18;
-        float sootAft = smoothstep(2.9, 5.4, vLocalPos.z) * 0.15;
-        baseCol *= (1.0 - panelLine - sootAft - rootCrease) * (0.90 + 0.11 * sheetTint + 0.08 * metalGrain + 0.04 * (rivet - 0.5));
-        specPow = 86.0;
-        specAmt = 0.76;
-        envMix = 0.38;
-        metallic = 0.28;
+        // 1: VX-7 Satin Aerospace Composite & Riveted Aluminum Skin (3D panel seams across wings, fuselage AND vertical tails + rudder seams!).
+        float pZ1 = smoothstep(0.960, 0.996, abs(sin(vLocalPos.z * 2.15 + 0.4)));
+        float pZ2 = smoothstep(0.974, 0.997, abs(sin(vLocalPos.z * 5.60))) * 0.55;
+        float pX1 = smoothstep(0.962, 0.996, abs(sin(vLocalPos.x * 2.05 + floor(vLocalPos.z * 0.7) * 0.6)));
+        float pY1 = smoothstep(0.958, 0.996, abs(sin(vLocalPos.y * 2.85 + 0.3))) * (1.0 - abs(N.y));
+        float panelLine = max(max(pZ1, pZ2), max(pX1, pY1)) * 0.28;
+        vec2 sheetId = floor(vec2((vLocalPos.x + vLocalPos.y * 0.85) * 1.45, vLocalPos.z * 1.05));
+        float sheetTint = gNoise(sheetId * 1.7 + vec2(3.7, 1.9));
+        float rivet = gNoise(vec2(vLocalPos.z * 24.0, (vLocalPos.x + vLocalPos.y) * 24.0));
+        float brushGrain = gNoise(vec2(vLocalPos.z * 14.0, (vLocalPos.x + vLocalPos.y) * 3.5));
+        float rootCrease = exp(-abs(abs(vLocalPos.x) - 1.06) * 4.5) * smoothstep(-1.5, 3.8, vLocalPos.z) * smoothstep(0.48, -0.05, abs(vLocalPos.y)) * 0.22;
+        float aftStreak = smoothstep(2.4, 5.2, vLocalPos.z) * (0.14 + 0.16 * gNoise(vec2(vLocalPos.x * 6.0, vLocalPos.z * 1.2)));
+        baseCol *= (1.0 - panelLine - aftStreak - rootCrease) * (0.86 + 0.17 * sheetTint + 0.08 * brushGrain + 0.04 * (rivet - 0.5));
+        specPow = mix(64.0, 122.0, sheetTint);
+        specAmt = mix(0.62, 0.96, sheetTint);
+        envMix = mix(0.32, 0.48, sheetTint);
+        metallic = 0.36;
       } else if (uSurfaceMode > 2.5 && uSurfaceMode < 3.5) {
-        // 3: Glossy Tinted Fighter Canopy Glass & ATC Control Tower Glass (gold-amber stealth coating + crisp sky Fresnel!).
-        specPow = 220.0;
-        specAmt = 1.65;
-        envMix = 0.86;
-        metallic = 0.18;
+        // 3: Glossy Deep Obsidian-Tint Fighter Canopy Glass & Panoramic ATC Control Tower Glass (dark glass core + razor-sharp mirror Fresnel & sun glint!).
+        baseCol = vec3(0.010, 0.020, 0.038);
+        specPow = 420.0;
+        specAmt = 3.60;
+        envMix = 0.96;
+        metallic = 0.10;
       } else if (uSurfaceMode > 3.5) {
-        // 4: Bare Brushed & Heat-Anodized Titanium (aft engine shrouds, 16-petal turkey-feather nozzles, chrome struts!).
-        float brush = gNoise(vec2(vLocalPos.z * 28.0, vLocalPos.x * 6.5));
-        float petalSeam = smoothstep(0.95, 0.995, abs(sin(atan(vLocalPos.y, vLocalPos.x) * 16.0))) * 0.16;
-        // Subtle blue-violet / bronze exhaust thermal anodization near rear nozzle rim.
-        float heatBand = smoothstep(4.2, 5.3, vLocalPos.z);
-        vec3 heatTint = mix(vec3(1.0), vec3(0.92, 0.88, 1.08), heatBand * 0.55);
-        baseCol = baseCol * heatTint * (0.88 + 0.22 * brush) * (1.0 - petalSeam);
-        specPow = 128.0;
-        specAmt = 1.35;
-        envMix = 0.68;
-        metallic = 0.85;
+        // 4: Bare Brushed & Heat-Blued Aerospace Titanium (aft engine shrouds, 20-petal turkey-feather nozzles, chrome oleo pistons!).
+        float brush = gNoise(vec2(vLocalPos.z * 32.0, vLocalPos.x * 7.5));
+        float petalSeam = smoothstep(0.94, 0.994, abs(sin(atan(vLocalPos.y, vLocalPos.x) * 20.0))) * 0.20;
+        float heatBand = smoothstep(4.15, 5.25, vLocalPos.z);
+        vec3 heatTint = mix(vec3(1.0), vec3(0.86, 0.84, 1.12), heatBand * 0.65);
+        baseCol = baseCol * heatTint * (0.86 + 0.24 * brush) * (1.0 - petalSeam);
+        specPow = 152.0;
+        specAmt = 1.65;
+        envMix = 0.76;
+        metallic = 0.90;
       } else {
-        // 0: Airport Architectural Structures (corrugated steel siding + concrete weathering) & Fractured Granite Boulders!
+        // 0: Airport Architectural Structures (corrugated steel siding + standing-seam roof normal ribs + strong ground AO) & Cleaved Granite Boulders!
         vec2 rRel = vWorldPos.xz - uRwyCenter.xz;
         float rAlong = dot(rRel, uRwyDir);
         float rAcross = dot(rRel, uRwyRight);
         float isAirport = (1.0 - smoothstep(260.0, 320.0, abs(rAlong))) * (1.0 - smoothstep(75.0, 115.0, abs(rAcross - 12.0)));
-        float rockTex = fbm3(vWorldPos.xz * 0.22 + vWorldPos.yy * 0.28);
-        float microTex = gNoise(vWorldPos.xz * 1.45 + vWorldPos.yy * 1.65);
-        // Crisp architectural corrugated steel cladding ribs, vertical panel joints & weathered concrete base splash on hangars/tower!
-        float isWall = 1.0 - smoothstep(0.35, 0.72, abs(N.y));
-        float ribWave = sin(vWorldPos.y * 6.4) * 0.5 + 0.5;
-        float wallJoint = smoothstep(0.93, 0.99, abs(sin(rAlong * 0.52))) * 0.18;
-        float groundAO = smoothstep(14.0, 18.8, vWorldPos.y);
+        float rockTex = fbm3(vWorldPos.xz * 0.28 + vWorldPos.yy * 0.34);
+        float rockCrack = pow(1.0 - abs(gNoise(vWorldPos.xz * 0.74 + vWorldPos.yy * 0.78) * 2.0 - 1.0), 2.8);
+        float microTex = gNoise(vWorldPos.xz * 2.50 + vWorldPos.yy * 2.70);
+        float isWall = 1.0 - smoothstep(0.32, 0.68, abs(N.y));
+        float isRoof = smoothstep(0.55, 0.88, N.y);
+        float ribWave = sin(vWorldPos.y * 6.8) * 0.5 + 0.5;
+        float wallJoint = smoothstep(0.92, 0.99, abs(sin(rAlong * 0.52))) * 0.24;
+        float groundAO = smoothstep(14.0, 18.2, vWorldPos.y);
         float grime = fbm3(vec2(rAlong * 0.18, vWorldPos.y * 0.35));
-        float bldgMod = (0.85 + 0.22 * ribWave) * (1.0 - wallJoint) * mix(0.66, 1.0, groundAO) * (0.88 + 0.22 * grime);
-        baseCol *= mix(0.80 + 0.36 * rockTex + 0.12 * (microTex - 0.5), bldgMod, isAirport * isWall);
-        specPow = mix(22.0, 42.0, isAirport * isWall);
-        specAmt = mix(0.05, 0.18, isAirport * isWall);
-        envMix  = mix(0.02, 0.10, isAirport * isWall);
+        float bldgWallMod = (0.82 + 0.26 * ribWave) * (1.0 - wallJoint) * mix(0.48, 1.0, groundAO) * (0.84 + 0.28 * grime);
+        float seamPhase = rAlong * 1.45;
+        float roofSeam = smoothstep(0.84, 0.98, abs(sin(seamPhase))) * 0.28;
+        float roofDrift = smoothstep(0.48, 0.74, fbm3(vec2(rAlong * 0.095, rAcross * 0.12)));
+        // Physical standing-seam roof rib & wall corrugation normal perturbation so golden sunlight catches crisp architectural ribs!
+        if (isAirport > 0.2) {
+          float seamSlope = cos(seamPhase) * 0.24 * isRoof;
+          N = normalize(N + vec3(uRwyDir.x * seamSlope, (ribWave - 0.5) * 0.16 * isWall, uRwyDir.y * seamSlope));
+        }
+        vec3 rockMod = baseCol * (0.80 + 0.32 * rockTex + 0.18 * (microTex - 0.5)) * (1.0 - rockCrack * 0.44);
+        vec3 wallCol = baseCol * bldgWallMod;
+        vec3 roofCol = mix(baseCol * (0.84 + 0.22 * grime) * (1.0 - roofSeam), vec3(0.84, 0.87, 0.92), roofDrift * 0.56);
+        baseCol = mix(rockMod, mix(wallCol, roofCol, isRoof), isAirport * max(isWall, isRoof));
+        specPow = mix(22.0, mix(50.0, 82.0, isRoof), isAirport);
+        specAmt = mix(0.05, mix(0.24, 0.38, isRoof), isAirport);
+        envMix  = mix(0.02, mix(0.14, 0.24, isRoof), isAirport);
       }
 
       float ndl = max(dot(N, L), 0.0) * sunVis;
@@ -557,16 +639,20 @@
       vec3 warmFill = vec3(0.24, 0.17, 0.13) * max(dot(N, vec3(-L.x, 0.28, -L.z)), 0.0) * 0.34;
       vec3 lit = baseCol * (skyAmb * (1.08 - metallic * 0.35) + warmFill + sunCol * ndl);
 
-      // Schlick Fresnel environment reflection + specular highlight (gold-amber optical tint on canopy glass!).
+      // Schlick Fresnel environment reflection + specular highlight (crisp dark tinted glass, zero muddy brown!).
       vec3 R = reflect(-V, N);
       vec3 envRefl = evalSkyGradient(R, L);
-      float fresnel = pow(1.0 - ndv, 3.2);
+      float fresnel = pow(1.0 - ndv, 3.4);
       if (envMix > 0.01) {
         if (uSurfaceMode > 2.5 && uSurfaceMode < 3.5) {
-          // Curved fighter glass reflects warm sunset sky + cool zenith with subtle gold-amber optical coating.
-          vec3 glassRefl = envRefl * vec3(1.08, 0.96, 0.84) + vec3(0.14, 0.09, 0.04) * (1.0 - ndv);
-          float reflWeight = clamp(0.34 + fresnel * 0.62, 0.0, 0.95);
-          lit = mix(lit, glassRefl, reflWeight);
+          // Deep glossy dark tinted aerospace canopy glass: rich obsidian center + sharp curved sky/gold rim reflection (never matte blue paint!).
+          vec3 skyR = evalSkyGradient(normalize(vec3(R.x, max(R.y, 0.06), R.z)), L);
+          float glassFres = pow(1.0 - ndv, 4.2);
+          float reflWeight = clamp(0.05 + glassFres * 0.88, 0.0, 0.94);
+          lit = mix(lit * 0.55, skyR * vec3(1.05, 0.98, 0.94), reflWeight);
+          // Secondary crisp clearcoat reflection highlight across curved canopy crown.
+          vec3 Hc = normalize(L + V);
+          lit += vec3(1.15, 0.94, 0.72) * pow(max(dot(N, Hc), 0.0), 72.0) * 0.42;
         } else if (uSurfaceMode > 3.5) {
           // Bare metallic titanium tints environment reflections by metal albedo.
           float reflWeight = clamp(0.38 + fresnel * 0.54, 0.0, 0.90);
@@ -716,105 +802,113 @@
       float windGust = smoothstep(0.28, 0.76, fbm3(p * 0.0042 + vec2(t * 0.015, -t * 0.010)));
       float rippleAmp = mix(0.28, 1.0, windGust);
 
-      vec2 wWarp = vec2(gNoise(p * 0.018 + vec2(1.7, -2.3)), gNoise(p * 0.018 - vec2(3.1, 4.2))) * 1.4;
-      vec2 uv1 = p * 0.075 + wWarp + vec2(t * 0.12, -t * 0.08);
-      vec2 uv2 = p * 0.220 - wWarp * 0.6 + vec2(-t * 0.22, t * 0.16);
-      vec2 uv3 = p * 0.560 + vec2(t * 0.34, t * 0.26);
+      // Fine directional glacial fjord capillary ripples + glassy calm wind-slick corridors!
+      vec2 wWarp = vec2(gNoise(p * 0.022 + vec2(1.7, -2.3)), gNoise(p * 0.022 - vec2(3.1, 4.2))) * 1.1;
+      vec2 uv1 = p * 0.140 + wWarp + vec2(t * 0.16, -t * 0.10);
+      vec2 uv2 = p * 0.420 - wWarp * 0.5 + vec2(-t * 0.28, t * 0.20);
+      vec2 uv3 = p * 1.150 + vec2(t * 0.42, t * 0.30);
       float e1 = 0.24;
       float n1x = gNoise(uv1 + vec2(e1, 0.0)) - gNoise(uv1 - vec2(e1, 0.0));
       float n1z = gNoise(uv1 + vec2(0.0, e1)) - gNoise(uv1 - vec2(0.0, e1));
-      float e2 = 0.26;
+      float e2 = 0.24;
       float n2x = (gNoise(uv2 + vec2(e2, 0.0)) - gNoise(uv2 - vec2(e2, 0.0))) * midFade;
       float n2z = (gNoise(uv2 + vec2(0.0, e2)) - gNoise(uv2 - vec2(0.0, e2))) * midFade;
-      float e3 = 0.26;
+      float e3 = 0.24;
       float n3x = (gNoise(uv3 + vec2(e3, 0.0)) - gNoise(uv3 - vec2(e3, 0.0))) * nearFade;
       float n3z = (gNoise(uv3 + vec2(0.0, e3)) - gNoise(uv3 - vec2(0.0, e3))) * nearFade;
 
-      // Subtle, physically-scaled water surface slope (no chunky plastic ripples!).
       vec3 N = normalize(vec3(
-        (n1x * 0.036 + n2x * 0.032 + n3x * 0.024) * rippleAmp,
+        (n1x * 0.058 + n2x * 0.048 + n3x * 0.036) * rippleAmp,
         1.0,
-        (n1z * 0.036 + n2z * 0.032 + n3z * 0.024) * rippleAmp
+        (n1z * 0.058 + n2z * 0.048 + n3z * 0.036) * rippleAmp
       ));
 
       // Bathymetric glacial fjord water absorption (deep cold sapphire/slate-teal).
-      float foamTex = fbm3(p * 0.11 + vec2(t * 0.08, -t * 0.06));
-      float depth = max(vDepth + (foamTex - 0.5) * 1.4, 0.0);
-      vec3 shallowCol = vec3(0.065, 0.265, 0.295);
-      vec3 midCol     = vec3(0.024, 0.118, 0.215);
-      vec3 deepCol    = vec3(0.014, 0.056, 0.140);
-      vec3 waterBase = mix(shallowCol, midCol, smoothstep(0.25, 6.2, depth));
-      waterBase = mix(waterBase, deepCol, smoothstep(5.0, 22.0, depth));
-      waterBase *= mix(0.66, 1.0, waterSunVis);
+      float foamTex = fbm3(p * 0.14 + vec2(t * 0.08, -t * 0.06));
+      float depth = max(vDepth + (foamTex - 0.5) * 1.1, 0.0);
+      vec3 shallowCol = vec3(0.055, 0.240, 0.285);
+      vec3 midCol     = vec3(0.020, 0.102, 0.198);
+      vec3 deepCol    = vec3(0.011, 0.044, 0.122);
+      vec3 waterBase = mix(shallowCol, midCol, smoothstep(0.30, 5.8, depth));
+      waterBase = mix(waterBase, deepCol, smoothstep(4.8, 20.0, depth));
+      waterBase *= mix(0.60, 1.0, waterSunVis);
 
-      // Physical Schlick Fresnel + Heightmap-Traced Alpine Mountain Reflection!
+      // Physical Schlick Fresnel + Smooth Continuous Secant-Interpolated Heightmap Mountain Reflection (ZERO posterized blotches!).
       float ndv = max(dot(N, V), 0.0);
-      float fresnel = 0.03 + 0.97 * pow(1.0 - ndv, 4.4);
+      float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.2);
       vec3 R = reflect(-V, N);
-      R.y = max(R.y, 0.012);
+      R.y = max(R.y, 0.010);
       vec3 skyRefl = evalSkyGradient(R, L);
 
-      // Soft, wave-perturbed 8-step continuous heightmap mountain reflection (silky & 60fps+ fast!).
-      vec2 rHoriz = normalize(R.xz + N.xz * 4.2 + vec2(1e-5, 0.0));
-      float rSlope = max(R.y + (N.x + N.z) * 0.12, 0.015) / max(length(R.xz), 0.001);
-      float mtnOcc = 0.0;
-      float mtnHAcc = 0.0;
-      float mtnSunAcc = 0.0;
-      float mtnDistAcc = 0.0;
-      float wSum = 0.001;
-      float stepD = 30.0;
-      for (int s = 0; s < 8; s++) {
+      // Continuous linear-interpolated heightmap intersection finds exact mountain silhouette & elevation with ZERO step banding!
+      vec2 rHoriz = normalize(R.xz + N.xz * 2.2 + vec2(1e-5, 0.0));
+      float rSlope = max(R.y + (N.x + N.z) * 0.08, 0.014) / max(length(R.xz), 0.001);
+      float maxExcess = -200.0;
+      float hitH = 0.0;
+      float hitSun = 0.4;
+      float hitDist = 600.0;
+      float prevDiff = -50.0;
+      float prevD = 0.0;
+      float prevH = 0.0;
+      float prevSun = 0.4;
+      float found = 0.0;
+      float stepD = 24.0;
+      for (int s = 0; s < 14; s++) {
         vec2 sp = p + rHoriz * stepD;
         vec2 suv = (sp - uWorldMin) / uWorldSpan;
         if (suv.x > 0.01 && suv.x < 0.99 && suv.y > 0.01 && suv.y < 0.99) {
           vec4 swm = texture2D(uWorldMap, suv);
           float sh = swm.b * 620.0 - 30.0;
           float rayY = stepD * rSlope;
-          float occ = smoothstep(-26.0, 62.0, sh - rayY) * (1.0 - mtnOcc * 0.72);
-          if (occ > 0.01) {
-            mtnOcc = max(mtnOcc, smoothstep(-24.0, 58.0, sh - rayY));
-            mtnHAcc += sh * occ;
-            mtnSunAcc += swm.r * occ;
-            mtnDistAcc += stepD * occ;
-            wSum += occ;
+          float diff = sh - rayY;
+          if (diff > maxExcess) maxExcess = diff;
+          if (found < 0.5 && diff > 0.0) {
+            float frac = clamp(-prevDiff / max(diff - prevDiff, 0.001), 0.0, 1.0);
+            hitDist = mix(prevD, stepD, frac);
+            hitH    = mix(prevH, sh, frac);
+            hitSun  = mix(prevSun, swm.r, frac);
+            found = 1.0;
           }
+          prevDiff = diff;
+          prevD = stepD;
+          prevH = sh;
+          prevSun = swm.r;
         }
-        stepD = stepD * 1.48 + 22.0;
+        stepD = stepD * 1.26 + 14.0;
       }
 
-      float avgH = mtnHAcc / wSum;
-      float avgSun = mtnSunAcc / wSum;
-      float avgDist = mtnDistAcc / wSum;
+      // Silky continuous silhouette mask (zero hard-edged posterized step patches!).
+      float mtnOcc = smoothstep(-14.0, 26.0, maxExcess);
 
-      // Liquid shimmering mountain reflection (cool deep violet-indigo cliff vs warm golden snow peak, smoothly rippled).
-      float reflSnow = smoothstep(76.0, 170.0, avgH);
-      float reflRipple = 0.93 + 0.14 * gNoise(p * 0.16 + vec2(t * 0.18, -t * 0.14));
-      vec3 reflRockCol = mix(vec3(0.055, 0.075, 0.155), vec3(0.24, 0.20, 0.19), avgSun * 0.72) * reflRipple;
-      vec3 reflSnowCol = mix(vec3(0.18, 0.22, 0.36), vec3(0.66, 0.52, 0.40), avgSun * 0.84) * reflRipple;
+      // Authentic cold alpine fjord cliff & snow reflection (deep cool slate-indigo cliffs + crisp luminous sunlit snow peaks — ZERO tan oil blotches!).
+      float reflSnow = smoothstep(78.0, 156.0, hitH);
+      float reflShimmer = 0.92 + 0.16 * gNoise(p * 0.48 + vec2(t * 0.24, -t * 0.18));
+      vec3 reflRockCol = mix(vec3(0.032, 0.048, 0.115), vec3(0.145, 0.155, 0.215), hitSun * 0.65) * reflShimmer;
+      vec3 reflSnowCol = mix(vec3(0.20, 0.25, 0.42), vec3(0.68, 0.62, 0.56), hitSun * 0.85) * reflShimmer;
       vec3 mtnRefl = mix(reflRockCol, reflSnowCol, reflSnow);
-      float reflFog = 1.0 - exp(-avgDist * 0.00058);
-      mtnRefl = mix(mtnRefl, skyRefl * 0.72, clamp(reflFog * 0.58 + rippleAmp * 0.20, 0.0, 0.78));
+      float reflFog = 1.0 - exp(-hitDist * 0.00050);
+      mtnRefl = mix(mtnRefl, skyRefl * 0.78, clamp(reflFog * 0.55 + rippleAmp * 0.16, 0.0, 0.72));
 
-      float nearCliff = clamp(vCliff * (1.0 - smoothstep(1.5, 22.0, depth) * 0.45), 0.0, 1.0);
-      float reflBlend = clamp(max(mtnOcc * 0.82, nearCliff * 0.48), 0.0, 0.86);
+      float nearCliff = clamp(vCliff * (1.0 - smoothstep(1.5, 22.0, depth) * 0.55), 0.0, 1.0);
+      float reflBlend = clamp(max(mtnOcc * 0.88, nearCliff * 0.36), 0.0, 0.90);
       vec3 envRefl = mix(skyRefl, mtnRefl, reflBlend);
-      vec3 col = mix(waterBase, envRefl, clamp(0.14 + fresnel * 0.80, 0.0, 0.90));
+      vec3 col = mix(waterBase, envRefl, clamp(0.18 + fresnel * 0.78, 0.0, 0.92));
 
-      // Restrained, fine-grained golden sunset glint path (strictly occluded by cast shadows & reflected mountains).
+      // Shimmering fine golden sunset glint path broken by fjord wind ripples (strictly occluded by canyon walls!).
       vec3 H = normalize(L + V);
       float ndh = max(dot(N, H), 0.0);
-      float glintVis = mix(0.18, 1.0, waterSunVis) * (1.0 - mtnOcc * 0.68) * (1.0 - nearCliff * 0.40);
-      float fineSparkle = (pow(ndh, 520.0) * 1.45 + pow(ndh, 110.0) * 0.26 + pow(ndh, 24.0) * 0.05) * glintVis;
-      col += vec3(1.04, 0.74, 0.40) * fineSparkle;
+      float glintVis = mix(0.16, 1.0, waterSunVis) * (1.0 - mtnOcc * 0.74) * (1.0 - nearCliff * 0.38);
+      float fineSparkle = (pow(ndh, 480.0) * 1.85 + pow(ndh, 110.0) * 0.30 + pow(ndh, 24.0) * 0.05) * glintVis;
+      col += vec3(1.06, 0.75, 0.40) * fineSparkle;
 
-      // Broken organic fBm-modulated coastal surf wisps (eliminates rigid uniform white shoreline ribbon!) + dark wet-shore edge.
-      float foamPatch = fbm3(p * 0.042 + vec2(-2.4, 5.1));
-      float foamBreak = smoothstep(0.36, 0.74, foamPatch * 0.65 + foamTex * 0.35);
-      float shoreBand = (1.0 - smoothstep(0.0, 1.6 + foamTex * 2.4, depth)) * smoothstep(-0.35, 0.20, vDepth) * foamBreak;
-      float waveCrest = sin(depth * 2.2 - t * 2.0 + foamTex * 7.2) * 0.5 + 0.5;
-      float surfLines = pow(waveCrest, 5.5) * (1.0 - smoothstep(0.4, 6.2, depth)) * smoothstep(0.44, 0.78, foamTex) * foamBreak;
-      float foamAmt = clamp(shoreBand * 0.68 + surfLines * 0.42, 0.0, 0.72);
-      vec3 foamCol = mix(vec3(0.56, 0.66, 0.80), vec3(0.92, 0.88, 0.82), waterSunVis * 0.60 + 0.28);
+      // Delicate broken coastal water-lapping foam (eliminates glowing uniform white shoreline blur!).
+      float foamPatch = fbm3(p * 0.072 + vec2(-2.4, 5.1));
+      float foamBreak = smoothstep(0.46, 0.80, foamPatch * 0.60 + foamTex * 0.40);
+      float shoreBand = (1.0 - smoothstep(0.0, 0.95 + foamTex * 1.1, depth)) * smoothstep(-0.15, 0.18, vDepth) * foamBreak;
+      float waveCrest = sin(depth * 2.6 - t * 2.0 + foamTex * 7.5) * 0.5 + 0.5;
+      float surfLines = pow(waveCrest, 6.5) * (1.0 - smoothstep(0.3, 4.2, depth)) * smoothstep(0.52, 0.82, foamTex) * foamBreak;
+      float foamAmt = clamp(shoreBand * 0.38 + surfLines * 0.28, 0.0, 0.44);
+      vec3 foamCol = mix(vec3(0.48, 0.58, 0.72), vec3(0.84, 0.82, 0.78), waterSunVis * 0.55 + 0.25);
       col = mix(col, foamCol, foamAmt);
 
       float sunAlign = pow(max(dot(-V, L), 0.0), 2.2);
@@ -823,8 +917,8 @@
       col = mix(col, fogCol, clamp(fog, 0.0, 0.86));
       col = acesTone(col * 0.95);
 
-      float shoreAlpha = mix(0.24, 0.98, smoothstep(0.0, 1.9, depth));
-      gl_FragColor = vec4(col, clamp(max(shoreAlpha, foamAmt * 0.88), 0.0, 0.98));
+      float shoreAlpha = mix(0.08, 0.98, smoothstep(0.0, 1.4, depth));
+      gl_FragColor = vec4(col, clamp(max(shoreAlpha, foamAmt * 0.75), 0.0, 0.98));
     }
   `;
 
@@ -959,14 +1053,17 @@
     }
   `;
 
-  // ---- 9. Wingtip Vapor Trail Shader ----
+  // ---- 9. Soft Gaussian Wingtip Vapor Trail Shader (feathered edges — ZERO rigid ruler wires!) ----
   const TRAIL_VS = `
     attribute vec3 aPos;
     attribute float aAlpha;
+    attribute float aAcross;
     uniform mat4 uVP;
     varying float vAlpha;
+    varying float vAcross;
     void main() {
       vAlpha = aAlpha;
+      vAcross = aAcross;
       gl_Position = uVP * vec4(aPos, 1.0);
     }
   `;
@@ -974,8 +1071,51 @@
   const TRAIL_FS = `
     precision highp float;
     varying float vAlpha;
+    varying float vAcross;
     void main() {
-      gl_FragColor = vec4(0.98, 0.94, 0.88, vAlpha);
+      float edge = exp(-vAcross * vAcross * 4.2);
+      gl_FragColor = vec4(0.96, 0.92, 0.88, vAlpha * edge);
+    }
+  `;
+
+  // ---- 10. Soft Feathered Analytical Multi-Lobe Aircraft Ground Shadow Shader (ZERO hard polygon spikes!) ----
+  const SHADOW_VS = `
+    attribute vec2 aQuad;
+    uniform mat4 uVP;
+    uniform mat4 uModel;
+    varying vec2 vUv;
+    void main() {
+      vUv = aQuad;
+      gl_Position = uVP * uModel * vec4(aQuad.x, 0.0, aQuad.y, 1.0);
+    }
+  `;
+
+  const SHADOW_FS = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform float uAlpha;
+    uniform float uBlur;
+    void main() {
+      vec2 p = vUv; // x in [-1..1] across span, y in [-1..1] nose (-1) to tail (+1)
+      float ax = abs(p.x);
+      // Soft elongated fuselage oval
+      float dFuse = length(vec2(p.x / 0.16, (p.y + 0.04) / 0.76));
+      // Soft swept main wings (sweep backward as |x| increases)
+      float wingZ = 0.06 + ax * 0.34;
+      float wingChord = mix(0.26, 0.10, clamp(ax / 0.84, 0.0, 1.0));
+      float dWing = length(vec2(max(ax - 0.78, 0.0) / 0.14, (p.y - wingZ) / wingChord));
+      // Soft horizontal stabilators
+      float tailZ = 0.58 + ax * 0.22;
+      float dTail = length(vec2(max(ax - 0.38, 0.0) / 0.12, (p.y - tailZ) / 0.13));
+
+      float d = min(dFuse, min(dWing, dTail));
+      float bodyShad = 1.0 - smoothstep(0.65, 1.05 + uBlur, d);
+      // Subtle grounded wheel-footprint AO spots beneath nose & main gear tires
+      float wNose = exp(-dot((p - vec2(0.0, -0.46)) / vec2(0.12, 0.14), (p - vec2(0.0, -0.46)) / vec2(0.12, 0.14)));
+      float wMain = exp(-dot((vec2(ax, p.y) - vec2(0.26, 0.12)) / vec2(0.14, 0.16), (vec2(ax, p.y) - vec2(0.26, 0.12)) / vec2(0.14, 0.16)));
+      float a = clamp(bodyShad * 0.72 + (wNose * 0.25 + wMain * 0.42), 0.0, 1.0) * uAlpha;
+      if (a < 0.008) discard;
+      gl_FragColor = vec4(0.015, 0.020, 0.036, a);
     }
   `;
 
@@ -1052,6 +1192,7 @@
     const emissiveProg = createProgram(gl, EMISSIVE_VS, EMISSIVE_FS);
     const haloProg     = createProgram(gl, HALO_VS, HALO_FS);
     const trailProg    = createProgram(gl, TRAIL_VS, TRAIL_FS);
+    const shadowProg   = createProgram(gl, SHADOW_VS, SHADOW_FS);
 
     const skyVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, skyVbo);
@@ -1381,37 +1522,43 @@
       // 5. Runway Lamps, Crisp Saturated PAPI Optics, Dual-Layer Aircraft Ground Shadow & Pinpoint Halos
       drawEmissive(rwyEmissiveBuf, identityMat, cam.vp, [1, 1, 1, 1], time, false);
       const rwyNow = TERRAIN.isOnRunway(state.pos[0], state.pos[2]);
-      if (rwyNow.onDeck && state.agl < 36) {
-        const sFade = 1.0 - M.smoothstep(0.5, 36.0, state.agl);
-        const sScale = 1.0 + state.agl * 0.025;
+      if (rwyNow.onDeck && state.agl < 32) {
+        const sFade = 1.0 - M.smoothstep(0.5, 32.0, state.agl);
+        const sScale = 1.0 + state.agl * 0.028;
+        const blur = M.clamp(state.agl * 0.065, 0.12, 0.95);
         const yawBasis = M.basisFromEuler(state.yaw, 0, 0);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false);
-        // Layer A: Grounding ambient-occlusion contact shadow directly beneath fuselage & landing gear!
-        const cPos = [state.pos[0], CFG.RUNWAY.elevation + 0.37, state.pos[2]];
-        const cMat = M.mat4FromBasis(cPos, yawBasis.right, [0, 1, 0], yawBasis.forward, [6.2 * sScale, 1, 7.0 * sScale]);
-        drawEmissive(shadowDiscBuf, cMat, cam.vp, [0.01, 0.015, 0.025, 0.62 * sFade], time, false);
-        // Layer B: Directional golden-hour sun-cast silhouette offset down-sun onto the tarmac!
-        const off = M.clamp(state.agl * 0.55, 0.4, 7.5);
+        gl.useProgram(shadowProg);
+        gl.bindBuffer(gl.ARRAY_BUFFER, skyVbo);
+        const sQuad = gl.getAttribLocation(shadowProg, 'aQuad');
+        gl.enableVertexAttribArray(sQuad);
+        gl.vertexAttribPointer(sQuad, 2, gl.FLOAT, false, 0, 0);
+        gl.uniformMatrix4fv(gl.getUniformLocation(shadowProg, 'uVP'), false, cam.vp);
+        // Single clean soft-feathered sun-cast shadow + grounded contact penumbra (ZERO jagged polygon spikes!).
+        const off = M.clamp(state.agl * 0.36, 0.15, 4.2);
         const sPos = [
           state.pos[0] - CFG.SUN_DIR[0] * off,
           CFG.RUNWAY.elevation + 0.36,
           state.pos[2] - CFG.SUN_DIR[2] * off,
         ];
-        const sMat = M.mat4FromBasis(sPos, yawBasis.right, [0, 1, 0], yawBasis.forward, [6.8 * sScale, 1, 7.8 * sScale]);
-        drawEmissive(shadowDiscBuf, sMat, cam.vp, [0.015, 0.02, 0.035, 0.44 * sFade], time, false);
+        const sMat = M.mat4FromBasis(sPos, yawBasis.right, [0, 1, 0], yawBasis.forward, [7.6 * sScale, 1, 8.6 * sScale]);
+        gl.uniformMatrix4fv(gl.getUniformLocation(shadowProg, 'uModel'), false, sMat);
+        gl.uniform1f(gl.getUniformLocation(shadowProg, 'uAlpha'), 0.56 * sFade);
+        gl.uniform1f(gl.getUniformLocation(shadowProg, 'uBlur'), blur);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
         gl.depthMask(true);
         gl.disable(gl.BLEND);
       }
 
-      // Crisp saturated PAPI optical lenses inside baffled matte-black hoods (distinct pure aviation White vs vivid Red!).
+      // Crisp saturated PAPI optical lenses inside compact baffled matte-black hoods (unoccluded front lens matching MFD 1:1!).
       const papiWhites = computePapiWhiteCount(state.pos);
       for (let i = 0; i < rwyData.papiPositions.length; i++) {
         const p = rwyData.papiPositions[i];
         const isWhite = i < papiWhites;
-        const pMat = M.mat4FromBasis(p, CFG.RUNWAY.right, [0, 1, 0], CFG.RUNWAY.dir, [0.56, 0.30, 0.18]);
-        drawEmissive(papiCubeBuf, pMat, cam.vp, isWhite ? [1.0, 0.99, 0.94, 1.0] : [1.0, 0.12, 0.08, 1.0], time, false);
+        const pMat = M.mat4FromBasis(p, CFG.RUNWAY.right, [0, 1, 0], CFG.RUNWAY.dir, [0.34, 0.16, 0.14]);
+        drawEmissive(papiCubeBuf, pMat, cam.vp, isWhite ? [1.0, 0.96, 0.88, 1.0] : [1.0, 0.10, 0.06, 1.0], time, false);
       }
 
       // Restrained pinpoint additive optical halos on PAPI, threshold, runway edge, approach trestle & tower beacon.
@@ -1428,12 +1575,12 @@
       gl.uniform3fv(gl.getUniformLocation(haloProg, 'uCamUp'), cam.camUp);
       for (let i = 0; i < rwyData.lightHalos.length; i++) {
         const lh = rwyData.lightHalos[i];
-        drawHalo(lh.pos, [lh.col[0], lh.col[1], lh.col[2], 0.36], lh.size);
+        drawHalo(lh.pos, [lh.col[0], lh.col[1], lh.col[2], 0.28], lh.size * 0.88);
       }
       for (let i = 0; i < rwyData.papiPositions.length; i++) {
         const isWhite = i < papiWhites;
-        const col4 = isWhite ? [1.0, 0.98, 0.90, 0.72] : [1.0, 0.14, 0.10, 0.84];
-        drawHalo(rwyData.papiPositions[i], col4, 2.55);
+        const col4 = isWhite ? [1.0, 0.94, 0.82, 0.36] : [1.0, 0.12, 0.08, 0.58];
+        drawHalo(rwyData.papiPositions[i], col4, 1.12);
       }
       gl.depthMask(true);
       gl.disable(gl.BLEND);
@@ -1502,7 +1649,7 @@
         }
       }
 
-      // 7. Sleek Translucent Holographic Target Rings (render next 2 upcoming rings subtly without cluttering landscape!)
+      // 7. Sleek Translucent Holographic Target Rings (distance-softened so close rings frame cleanly without cluttering aircraft/canyon!)
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
@@ -1512,25 +1659,30 @@
         const isNext = i === state.nextRing;
         const rBasis = M.basisFromEuler(ring.yaw, 0, 0);
         const rMat = M.mat4FromBasis(ring.pos, rBasis.right, rBasis.up, rBasis.forward, [ring.radius, ring.radius, ring.radius]);
-        const tint = isNext ? [1.0, 0.86, 0.42, 0.48] : [0.34, 0.96, 0.92, 0.15];
+        const ringDist = M.vec3Len(M.vec3Sub(ring.pos, cam.eye));
+        const nearSoft = M.lerp(0.18, 0.34, M.smoothstep(65, 220, ringDist));
+        const tint = isNext ? [1.0, 0.88, 0.46, nearSoft] : [0.34, 0.96, 0.92, 0.12];
         drawEmissive(ringBuf, rMat, cam.vp, tint, time, true);
       }
 
-      // 8. Soft Wispy Wingtip Vapor Trails (Chase view)
+      // 8. Soft Gaussian Wingtip Vapor Trails (Chase view)
       if (state.cameraMode === 'chase' && trails) {
         const ribbon = trails.buildRibbonVertices(cam.eye);
         if (ribbon.length > 0) {
           gl.useProgram(trailProg);
           gl.bindBuffer(gl.ARRAY_BUFFER, trailVbo);
           gl.bufferData(gl.ARRAY_BUFFER, ribbon, gl.DYNAMIC_DRAW);
-          const tPos   = gl.getAttribLocation(trailProg, 'aPos');
-          const tAlpha = gl.getAttribLocation(trailProg, 'aAlpha');
+          const tPos    = gl.getAttribLocation(trailProg, 'aPos');
+          const tAlpha  = gl.getAttribLocation(trailProg, 'aAlpha');
+          const tAcross = gl.getAttribLocation(trailProg, 'aAcross');
           gl.enableVertexAttribArray(tPos);
-          gl.vertexAttribPointer(tPos, 3, gl.FLOAT, false, 16, 0);
+          gl.vertexAttribPointer(tPos, 3, gl.FLOAT, false, 20, 0);
           gl.enableVertexAttribArray(tAlpha);
-          gl.vertexAttribPointer(tAlpha, 1, gl.FLOAT, false, 16, 12);
+          gl.vertexAttribPointer(tAlpha, 1, gl.FLOAT, false, 20, 12);
+          gl.enableVertexAttribArray(tAcross);
+          gl.vertexAttribPointer(tAcross, 1, gl.FLOAT, false, 20, 16);
           gl.uniformMatrix4fv(gl.getUniformLocation(trailProg, 'uVP'), false, cam.vp);
-          gl.drawArrays(gl.TRIANGLES, 0, ribbon.length / 4);
+          gl.drawArrays(gl.TRIANGLES, 0, ribbon.length / 5);
         }
       }
 

@@ -72,7 +72,7 @@
       ctx.moveTo(sx, y0 + h - 3);
       ctx.lineTo(sx, y0 + h - (major ? 12 : 7));
       ctx.stroke();
-      if (major) {
+      if (major && sx > x0 + 28 && sx < x0 + tapeW - 28) {
         let lbl = formatHdg(normD);
         if (normD === 0) lbl = 'N';
         else if (normD === 90) lbl = 'E';
@@ -145,6 +145,7 @@
     ctx.textAlign = 'right';
     for (let k = Math.max(0, startK); k <= kts + 70; k += 10) {
       const sy = cy - (k - kts) * pxPerKt;
+      if (sy < y0 + 18 || sy > y0 + tapeH - 18) continue;
       const major = k % 20 === 0;
       ctx.strokeStyle = k < 100 ? COL_WARN : (major ? COL_HUD : COL_HUD_DIM);
       ctx.lineWidth = major ? 1.5 : 1;
@@ -152,7 +153,7 @@
       ctx.moveTo(x - 2, sy);
       ctx.lineTo(x - (major ? 14 : 8), sy);
       ctx.stroke();
-      if (major) {
+      if (major && sy > y0 + 24 && sy < y0 + tapeH - 20 && Math.abs(sy - cy) > 22) {
         ctx.fillStyle = k < 100 ? COL_WARN : COL_HUD;
         ctx.fillText(String(k), x - 18, sy + 4);
       }
@@ -171,10 +172,13 @@
     ctx.textAlign = 'right';
     ctx.fillText(String(Math.round(kts)), x - 4, cy + 6);
 
+    roundRectPath(ctx, x - tapeW, y0 - 20, tapeW, 16, 3);
+    ctx.fillStyle = 'rgba(6, 14, 24, 0.72)';
+    ctx.fill();
     ctx.fillStyle = COL_HUD;
     ctx.font = '700 11px Consolas, "Courier New", monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('SPD KTS', x - tapeW, y0 - 7);
+    ctx.textAlign = 'center';
+    ctx.fillText('SPD KTS', x - tapeW * 0.5, y0 - 8);
 
     // Vertical Throttle Bar beside SPD tape.
     const barX = x - tapeW - 22;
@@ -229,6 +233,7 @@
     ctx.textAlign = 'left';
     for (let a = Math.max(0, startA); a <= altFt + 260; a += 50) {
       const sy = cy - (a - altFt) * pxPerFt;
+      if (sy < y0 + 18 || sy > y0 + tapeH - 18) continue;
       const major = a % 100 === 0;
       ctx.strokeStyle = major ? COL_HUD : COL_HUD_DIM;
       ctx.lineWidth = major ? 1.5 : 1;
@@ -236,7 +241,7 @@
       ctx.moveTo(x + 2, sy);
       ctx.lineTo(x + (major ? 14 : 8), sy);
       ctx.stroke();
-      if (major) {
+      if (major && sy > y0 + 24 && sy < y0 + tapeH - 20 && Math.abs(sy - cy) > 22) {
         ctx.fillStyle = COL_HUD;
         ctx.fillText(String(a), x + 18, sy + 4);
       }
@@ -255,10 +260,13 @@
     ctx.textAlign = 'left';
     ctx.fillText(String(Math.round(altFt)), x + 6, cy + 6);
 
+    roundRectPath(ctx, x, y0 - 20, tapeW, 16, 3);
+    ctx.fillStyle = 'rgba(6, 14, 24, 0.72)';
+    ctx.fill();
     ctx.fillStyle = COL_HUD;
     ctx.font = '700 11px Consolas, "Courier New", monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText('ALT FT', x + tapeW, y0 - 7);
+    ctx.textAlign = 'center';
+    ctx.fillText('ALT FT', x + tapeW * 0.5, y0 - 8);
 
     // Radar AGL + VSI readout below tape.
     roundRectPath(ctx, x - 2, y0 + tapeH + 8, tapeW + 12, 38, 5);
@@ -371,12 +379,13 @@
           ctx.arc(tx, ty, 9, 0, Math.PI * 2);
           ctx.stroke();
         }
-        // Anchor compact distance badge cleanly above the 12-o'clock outer ring rim (never over velocity vector or runway threshold!).
-        const lblX = M.clamp((pTop.visible && !pTop.behind ? pTop.x : tx) - 51, 18, w - 120);
-        const lblY = M.clamp((pTop.visible && !pTop.behind ? pTop.y : ty - 48) - 22, 122, h - 220);
+        // Anchor compact waypoint distance badge neatly right below the top heading box (ZERO overlap with pitch bars, FPM, or runway!).
+        const lblW = 112;
+        const lblX = (w - lblW) * 0.5;
+        const lblY = 89;
 
-        ctx.fillStyle = 'rgba(6, 14, 24, 0.70)';
-        roundRectPath(ctx, lblX, lblY, 102, 17, 3);
+        ctx.fillStyle = 'rgba(6, 14, 24, 0.74)';
+        roundRectPath(ctx, lblX, lblY, lblW, 18, 3);
         ctx.fill();
         ctx.strokeStyle = target.kind === 'runway' ? 'rgba(82,255,214,0.45)' : 'rgba(255,200,87,0.45)';
         ctx.lineWidth = 1;
@@ -385,7 +394,7 @@
         ctx.font = '700 10px Consolas, "Courier New", monospace';
         ctx.textAlign = 'center';
         const distTxt = distM >= 1000 ? `${(distM / 1852).toFixed(2)} NM` : `${Math.round(distM)} M`;
-        ctx.fillText(`${target.kind === 'runway' ? 'RWY 07' : 'GATE ' + String(state.nextRing + 1).padStart(2, '0')} · ${distTxt}`, lblX + 51, lblY + 12);
+        ctx.fillText(`${target.kind === 'runway' ? 'RWY 07' : 'GATE ' + String(state.nextRing + 1).padStart(2, '0')} · ${distTxt}`, lblX + lblW * 0.5, lblY + 12.5);
         ctx.restore();
       }
     }
@@ -694,9 +703,9 @@
     ctx.fillStyle = gearCol;
     ctx.fillText(state.gearDown ? 'GEAR' : 'UP', x + 46, rowY + 9);
 
-    // Mini PAPI lights reflecting live glideslope!
+    // Mini PAPI lights reflecting live glideslope (innermost/rightmost lamp turns white first, matching 3D RWY 07 PAPI 1:1!).
     for (let p = 0; p < 4; p++) {
-      ctx.fillStyle = p < papiWhites ? '#fff7d6' : '#ff3d3d';
+      ctx.fillStyle = (3 - p) < papiWhites ? '#fff7d6' : '#ff3d3d';
       ctx.fillRect(x + w - 58 + p * 12, rowY + 2, 8, 8);
     }
     ctx.restore();
@@ -790,8 +799,8 @@
     ctx.quadraticCurveTo(w * 0.5, 30, w * 0.914, 5);
     ctx.stroke();
 
-    // Crisp, semi-transparent optical green-tinted fighter HUD combiner glass seated neatly on short compact glareshield brackets!
-    const hudW = 310;
+    // Subtle realistic optical green-tinted fighter HUD combiner glass seated on sculpted glareshield mount (NO harsh cyan wireframe!).
+    const hudW = 316;
     const hudTop = Math.round(h * 0.175);
     const hudBot = panelTop - 16;
     const hudL = (w - hudW) * 0.5;
@@ -804,15 +813,14 @@
     ctx.lineTo(hudL, hudBot);
     ctx.closePath();
     const hGlass = ctx.createLinearGradient(hudL, hudTop, hudR, hudBot);
-    hGlass.addColorStop(0.0, 'rgba(64, 240, 200, 0.055)');
-    hGlass.addColorStop(0.5, 'rgba(90, 215, 245, 0.025)');
-    hGlass.addColorStop(1.0, 'rgba(64, 240, 200, 0.050)');
+    hGlass.addColorStop(0.0, 'rgba(72, 230, 195, 0.045)');
+    hGlass.addColorStop(0.5, 'rgba(110, 210, 235, 0.015)');
+    hGlass.addColorStop(1.0, 'rgba(72, 230, 195, 0.040)');
     ctx.fillStyle = hGlass;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(140, 255, 226, 0.34)';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(165, 220, 212, 0.22)';
+    ctx.lineWidth = 1.2;
     ctx.stroke();
-    // Short compact titanium combiner mount brackets seated cleanly on top of the glareshield coaming.
     for (const bx of [hudL + 6, hudR - 14]) {
       ctx.fillStyle = '#243042';
       ctx.fillRect(bx, hudBot - 16, 8, 26);
@@ -822,7 +830,7 @@
     }
     ctx.restore();
 
-    // Multi-layered contoured brushed-titanium & matte-carbon glareshield console with top sunlit bevel lip.
+    // Multi-layered contoured matte-carbon & brushed-titanium glareshield console with sculpted 3D bevels & sunlight catch!
     ctx.beginPath();
     ctx.moveTo(0, panelTop + 30);
     ctx.quadraticCurveTo(w * 0.5, panelTop - 36, w, panelTop + 30);
@@ -830,25 +838,17 @@
     ctx.lineTo(0, h);
     ctx.closePath();
     const grad = ctx.createLinearGradient(0, panelTop - 28, 0, h);
-    grad.addColorStop(0.0, '#2a3548');
-    grad.addColorStop(0.10, '#1b2434');
-    grad.addColorStop(0.24, '#131b29');
-    grad.addColorStop(0.65, '#0e1522');
-    grad.addColorStop(1.0, '#090e18');
+    grad.addColorStop(0.0, '#2c3648');
+    grad.addColorStop(0.08, '#1d2534');
+    grad.addColorStop(0.22, '#141b28');
+    grad.addColorStop(0.68, '#0d131f');
+    grad.addColorStop(1.0, '#080c15');
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // Brushed metallic console panel ribs & machined side knee-bolsters (eliminates flat black UI strip look).
-    ctx.strokeStyle = 'rgba(170, 198, 228, 0.10)';
-    ctx.lineWidth = 1;
-    for (let ry = panelTop + 38; ry < h; ry += 8) {
-      ctx.beginPath();
-      ctx.moveTo(0, ry);
-      ctx.lineTo(w, ry);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
-    ctx.lineWidth = 9;
+    // Sculpted 3D recessed glareshield lip shadow (clean matte aerospace finish — zero flat horizontal pinstripe lines!).
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.78)';
+    ctx.lineWidth = 10;
     ctx.beginPath();
     ctx.moveTo(0, panelTop + 36);
     ctx.quadraticCurveTo(w * 0.5, panelTop - 26, w, panelTop + 36);
@@ -1006,7 +1006,7 @@
     const boxW = 336;
     const boxH = 26;
     const bx = (w - boxW) * 0.5;
-    const by = 92;
+    const by = 112;
     ctx.save();
     roundRectPath(ctx, bx, by, boxW, boxH, 5);
     ctx.fillStyle = 'rgba(6, 14, 24, 0.80)';

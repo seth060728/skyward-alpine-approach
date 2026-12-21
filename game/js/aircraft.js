@@ -372,15 +372,22 @@
     const titHeat = [0.34, 0.31, 0.38]; // subtle heat-anodized titanium sheen
     const titInner = [0.12, 0.13, 0.16];
 
-    // Base actuator collar ring.
-    tit.pushTube(cx, cy, zStart, rIn * 1.03, rIn * 1.03, zMid, rIn * 1.01, rIn * 1.01, titHeat, titDark, 24);
+    // Base actuator collar ring + 8 exterior hydraulic nozzle-actuator fairings around circumference!
+    tit.pushTube(cx, cy, zStart, rIn * 1.05, rIn * 1.05, zMid, rIn * 1.01, rIn * 1.01, titHeat, titDark, 24);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
+      const ar = rIn * 1.06;
+      const pA = [cx + Math.sin(a) * ar, cy + Math.cos(a) * ar, zStart - 0.14];
+      const pB = [cx + Math.sin(a) * (rIn * 0.99), cy + Math.cos(a) * (rIn * 0.99), zMid + 0.14];
+      tit.pushCylBetween(pA, pB, 0.026, 0.020, [0.46, 0.48, 0.54], 6);
+    }
 
     // Individual sculpted overlapping turkey-feather petals!
     for (let i = 0; i < N; i++) {
       const a0 = (i / N) * Math.PI * 2;
       const a1 = ((i + 0.86) / N) * Math.PI * 2; // crisp narrow gap between adjacent petals!
       const aMid = (a0 + a1) * 0.5;
-      const radialBoost = (i & 1) === 0 ? 1.022 : 0.992; // staggered primary/secondary overlapping leaves
+      const radialBoost = (i & 1) === 0 ? 1.024 : 0.990; // staggered primary/secondary overlapping leaves
       const col = (i & 1) === 0 ? titHeat : titDark;
 
       const r0 = rIn * radialBoost;
@@ -404,17 +411,19 @@
       body.pushTriN(q1, nIn, q0, nIn, q3, nIn, titInner);
       body.pushTriN(q1, nIn, q3, nIn, q2, nIn, titInner);
       // Lip thickness cap at aft petal rim.
-      tit.pushQuad(p3, p2, q2, q3, [0.42, 0.44, 0.48]);
+      tit.pushQuad(p3, p2, q2, q3, [0.46, 0.48, 0.52]);
     }
-    // Recessed dark inner turbine / flameholder ring plate.
-    body.pushTube(cx, cy, zStart + 0.12, rIn * 0.82, rIn * 0.82, zStart + 0.24, 0.04, 0.04, [0.06, 0.07, 0.09], [0.05, 0.06, 0.08], 16);
+    // Recessed dark inner turbine cavity + concentric metallic afterburner flameholder ring & center exhaust cone!
+    body.pushTube(cx, cy, zStart + 0.10, rIn * 0.82, rIn * 0.82, zStart + 0.22, 0.04, 0.04, [0.05, 0.06, 0.08], [0.04, 0.05, 0.07], 16);
+    tit.pushTube(cx, cy, zStart + 0.18, rIn * 0.56, rIn * 0.56, zStart + 0.28, rIn * 0.52, rIn * 0.52, [0.28, 0.24, 0.22], [0.20, 0.18, 0.18], 16);
+    tit.pushTube(cx, cy, zStart + 0.16, rIn * 0.22, rIn * 0.22, zStart + 0.54, 0.02, 0.02, [0.36, 0.30, 0.26], [0.24, 0.22, 0.24], 12);
   }
 
   function buildAircraftMeshes() {
     const bodyWhite    = [0.90, 0.92, 0.95];
     const pearlSilver  = [0.74, 0.78, 0.84];
     const bellySlate   = [0.46, 0.51, 0.60];
-    const navyAccent   = [0.11, 0.22, 0.40];
+    const navyAccent   = [0.08, 0.16, 0.30];
     const alpineOrange = [0.90, 0.32, 0.11];
     const darkTitanium = [0.24, 0.27, 0.33];
     const bareTitanium = [0.42, 0.45, 0.52];
@@ -455,8 +464,12 @@
     ];
     body.pushMultiStationLoft(spineStations, 24, false, true);
 
-    // Flush recessed dorsal airbrake bay tucked cleanly INSIDE the spine (zero protrusion when airbrake is retracted!).
-    body.pushBox(0, 0.70, 1.92, 0.30, 0.03, 0.62, cockpitDark);
+    // Flush recessed dorsal airbrake bay + dorsal UHF blade antennas + refueling slipway fairing + ventral tailhook fairing!
+    body.pushBox(0, 0.70, 1.92, 0.34, 0.03, 0.68, cockpitDark);
+    titanium.pushBox(0, 0.99, 0.35, 0.018, 0.14, 0.16, darkTitanium); // dorsal comms blade antenna
+    titanium.pushBox(0, 0.86, 3.10, 0.014, 0.09, 0.12, darkTitanium); // aft GPS/IFF blade antenna
+    titanium.pushBox(0, 0.84, 0.98, 0.16, 0.025, 0.30, bareTitanium); // dorsal refueling receptacle cover
+    titanium.pushTube(0, -0.26, 3.85, 0.075, 0.065, 5.45, 0.042, 0.042, darkTitanium, bareTitanium, 10); // ventral tailhook boom
 
     // Machined metallic pitot probe & AOA sensors on nose.
     titanium.pushTube(0, -0.04, -8.52, 0.015, 0.015, -7.76, 0.032, 0.032, chromeSteel, bareTitanium, 10);
@@ -518,26 +531,35 @@
       addLouveredNozzle(titanium, body, nx, ny, 4.28, 0.44, 0.33, 1.06, 20);
     }
 
-    // ---- 3. True NACA-Airfoil LERX Strakes, Main Swept Wings (Clean Hinge Line), Wingtip Telemetry Rails, Canted Twin Tails & Stabilators ----
+    // ---- 3. True NACA-Airfoil LERX Strakes, Main Swept Wings (Clean Hinge Line), Under-Wing Flap Track Fairings, Wingtip Telemetry Rails & Canted Twin Tails ----
     for (const side of [-1, 1]) {
       // Swept chined LERX (Leading-Edge Root Extensions) blending smoothly from cockpit sides into wing root!
       addNacaWingPanel(body, side, 0.64, -3.15, 2.85, 1.48, -1.05, 2.15, 0.08, 0.05, 0.24, 0.20, bodyWhite, bellySlate, navyAccent);
-      // Inner & mid cambered NACA main wing panels ending cleanly at the trailing-edge control-surface hinge line (ZERO Z-fighting with flaps/ailerons!).
-      addNacaWingPanel(body, side, 1.02, -1.05, 3.04, 4.95,  1.22, 1.08, 0.05, 0.08, 0.30, 0.16, bodyWhite, bellySlate, pearlSilver);
-      addNacaWingPanel(body, side, 4.95,  1.22, 1.56, 6.18,  1.70, 1.08, 0.08, 0.10, 0.16, 0.09, alpineOrange, [0.68, 0.22, 0.08], alpineOrange);
+      // Inner & mid cambered NACA main wing panels ending cleanly at the trailing-edge control-surface hinge line (satin aerospace grey/white + crisp narrow wingtip rescue band — ZERO giant toy orange slab!).
+      addNacaWingPanel(body, side, 1.02, -1.05, 3.04, 4.95,  1.22, 1.08, 0.05, 0.08, 0.30, 0.16, bodyWhite, bellySlate, darkTitanium);
+      addNacaWingPanel(body, side, 4.95,  1.22, 1.56, 5.56,  1.46, 1.32, 0.08, 0.09, 0.16, 0.12, pearlSilver, bellySlate, navyAccent);
+      addNacaWingPanel(body, side, 5.56,  1.46, 1.32, 6.18,  1.70, 1.08, 0.09, 0.10, 0.12, 0.09, alpineOrange, [0.64, 0.21, 0.08], darkTitanium);
 
-      // Sleek fighter wingtip instrumentation rail & aerodynamic telemetry pod (replaces awkward airliner winglet!).
+      // Sculpted under-wing flap-track actuator fairings (authentic aerospace hardware detail visible in bank & chase views!).
+      for (let f = 0; f < 3; f++) {
+        const fx = side * (1.85 + f * 1.18);
+        const fz = 1.62 + f * 0.42;
+        titanium.pushTube(fx, -0.05, fz - 0.32, 0.055, 0.055, fz + 0.58, 0.025, 0.028, bareTitanium, darkTitanium, 8);
+      }
+
+      // Sleek fighter wingtip instrumentation rail & aerodynamic telemetry pod.
       titanium.pushBox(side * 6.22, 0.10, 2.26, 0.045, 0.055, 0.84, bareTitanium);
-      body.pushTube(side * 6.26, 0.10, 1.24, 0.03, 0.03, 1.55, 0.075, 0.075, alpineOrange, alpineOrange, 12);
-      body.pushTube(side * 6.26, 0.10, 1.55, 0.075, 0.075, 2.98, 0.075, 0.075, bodyWhite, darkTitanium, 12);
-      titanium.pushTube(side * 6.26, 0.10, 2.98, 0.075, 0.075, 3.22, 0.04, 0.04, bareTitanium, darkTitanium, 12);
+      body.pushTube(side * 6.26, 0.10, 1.24, 0.028, 0.028, 1.55, 0.072, 0.072, alpineOrange, alpineOrange, 12);
+      body.pushTube(side * 6.26, 0.10, 1.55, 0.072, 0.072, 2.98, 0.072, 0.072, bodyWhite, darkTitanium, 12);
+      titanium.pushTube(side * 6.26, 0.10, 2.98, 0.072, 0.072, 3.22, 0.036, 0.036, bareTitanium, darkTitanium, 12);
 
-      // True NACA-0008 airfoil-section outward-canted twin vertical tails + dorsal root fillet!
-      addNacaVerticalFin(body, side, side * 0.96, 0.36, 2.55, 2.28, side * 0.72, 2.18, 1.18, 0.86, 0.15, 0.07, navyAccent, pearlSilver, alpineOrange);
-      body.pushBox(side * 0.96, 0.42, 3.45, 0.11, 0.14, 1.22, pearlSilver);
+      // True NACA-0008 airfoil-section outward-canted twin vertical tails + sculpted dorsal root fairing & ECM tip pod!
+      addNacaVerticalFin(body, side, side * 0.96, 0.36, 2.55, 2.28, side * 0.72, 2.18, 1.18, 0.86, 0.16, 0.075, navyAccent, darkTitanium, alpineOrange);
+      body.pushTube(side * 0.96, 0.40, 2.15, 0.13, 0.16, 4.92, 0.07, 0.08, pearlSilver, darkTitanium, 12);
+      titanium.pushTube(side * 1.68, 2.54, 3.68, 0.05, 0.045, 4.64, 0.045, 0.04, bareTitanium, darkTitanium, 10);
 
       // True NACA-section swept horizontal stabilators ending cleanly at elevator hinge line.
-      addNacaWingPanel(body, side, 0.92, 3.30, 1.44, 3.36, 4.52, 0.56, 0.06, 0.07, 0.16, 0.07, pearlSilver, bellySlate, navyAccent);
+      addNacaWingPanel(body, side, 0.92, 3.30, 1.44, 3.36, 4.52, 0.56, 0.06, 0.07, 0.16, 0.07, pearlSilver, bellySlate, darkTitanium);
 
       // Under-nacelle canted ventral stability strakes.
       addNacaVerticalFin(body, side, side * 0.88, -0.34, 2.65, 1.55, side * 0.18, -0.44, 0.42, 0.65, 0.06, 0.03, darkTitanium, darkTitanium, alpineOrange);
@@ -578,8 +600,8 @@
     }
     function buildAileronSide(side) {
       const mb = makeBuilder();
-      // Local origin at outboard hinge midpoint (x = side*3.96, y = 0.07, z = 2.28); matches sweep cleanly with zero overlap!
-      addNacaWingPanel(mb, side, -0.92 * side, -0.06, 0.54, 0.92 * side, 0.08, 0.44, 0, 0, 0.11, 0.08, alpineOrange, [0.68, 0.22, 0.08], darkTitanium);
+      // Local origin at outboard hinge midpoint (x = side*3.96, y = 0.07, z = 2.28); matches sweep in slate-titanium (no toy orange block!).
+      addNacaWingPanel(mb, side, -0.92 * side, -0.06, 0.54, 0.92 * side, 0.08, 0.44, 0, 0, 0.11, 0.08, [0.58, 0.63, 0.70], bellySlate, darkTitanium);
       return mb.build();
     }
     function buildElevatorSide(side) {
@@ -595,50 +617,53 @@
     const elevatorR = buildElevatorSide(1);
 
     const airbrake = makeBuilder();
-    // Sculpted beveled dorsal airbrake cowl + chamfered orange-trimmed top shell + dual chrome hydraulic actuators!
-    airbrake.pushBox(0, 0.04, 0.56, 0.34, 0.042, 0.62, darkTitanium);
-    airbrake.pushBox(0, 0.085, 0.56, 0.26, 0.022, 0.52, alpineOrange);
-    airbrake.pushBox(0, 0.01, 0.56, 0.28, 0.022, 0.56, bareTitanium);
-    airbrake.pushCylBetween([-0.14, -0.30, 0.88], [-0.14, 0.01, 0.48], 0.030, 0.026, chromeSteel, 10);
-    airbrake.pushCylBetween([ 0.14, -0.30, 0.88], [ 0.14, 0.01, 0.48], 0.030, 0.026, chromeSteel, 10);
+    // Prominent sculpted beveled dorsal airbrake cowl + internal structural waffle ribs + dual chrome hydraulic rams (clearly visible on flare!).
+    airbrake.pushBox(0, 0.05, 0.66, 0.39, 0.048, 0.76, darkTitanium);
+    airbrake.pushBox(0, 0.102, 0.66, 0.30, 0.022, 0.64, [0.76, 0.28, 0.10]);
+    airbrake.pushBox(0, 0.01, 0.66, 0.33, 0.024, 0.68, bareTitanium);
+    airbrake.pushBox(0, -0.02, 0.66, 0.28, 0.025, 0.04, chromeSteel);
+    airbrake.pushCylBetween([-0.16, -0.34, 1.02], [-0.16, 0.01, 0.54], 0.036, 0.030, chromeSteel, 10);
+    airbrake.pushCylBetween([ 0.16, -0.34, 1.02], [ 0.16, 0.01, 0.54], 0.036, 0.030, chromeSteel, 10);
 
-    // ---- 6. Detailed Retractable Tricycle Landing Gear (oleo shock struts, chrome pistons, torque links, open gear bay doors, detailed wheels!) ----
+    // ---- 6. Detailed Retractable Tricycle Landing Gear (oleo shock struts, chrome pistons, scissor torque links, open gear bay doors, detailed wheels!) ----
     const gear = makeBuilder();
-    const gearWhite = [0.84, 0.86, 0.90];
+    const gearWhite = [0.88, 0.90, 0.94];
     const doorRed   = [0.86, 0.20, 0.14];
 
     // Nose Gear Assembly: upper white oleo cylinder, shiny lower chrome shock piston, diagonal drag brace, torque scissors, open bay doors, twin wheels!
-    gear.pushCylBetween([0, -0.38, -4.18], [0, -1.36, -4.12], 0.085, 0.072, gearWhite, 12);
-    gear.pushCylBetween([0, -1.34, -4.12], [0, -1.86, -4.08], 0.052, 0.052, chromeSteel, 12);
-    gear.pushCylBetween([0, -0.44, -3.52], [0, -1.26, -4.12], 0.044, 0.040, darkTitanium, 10); // diagonal drag strut
-    gear.pushCylBetween([0, -1.22, -4.20], [0, -1.48, -4.34], 0.024, 0.024, darkTitanium, 8);  // torque link upper
-    gear.pushCylBetween([0, -1.48, -4.34], [0, -1.72, -4.18], 0.024, 0.024, darkTitanium, 8);  // torque link lower
-    gear.pushCylBetween([-0.24, -1.86, -4.08], [0.24, -1.86, -4.08], 0.042, 0.042, chromeSteel, 10); // axle
-    gear.pushDetailedWheel(-0.20, -1.86, -4.08, 0.27, 0.095, tireDark, gearWhite);
-    gear.pushDetailedWheel( 0.20, -1.86, -4.08, 0.27, 0.095, tireDark, gearWhite);
-    // Open hinged nose-gear bay doors with red safety edges.
+    gear.pushCylBetween([0, -0.38, -4.18], [0, -1.36, -4.12], 0.090, 0.076, gearWhite, 12);
+    gear.pushCylBetween([0, -1.34, -4.12], [0, -1.86, -4.08], 0.056, 0.056, chromeSteel, 12);
+    gear.pushCylBetween([0, -0.44, -3.52], [0, -1.26, -4.12], 0.046, 0.042, darkTitanium, 10);
+    gear.pushCylBetween([0, -1.22, -4.20], [0, -1.48, -4.34], 0.026, 0.026, darkTitanium, 8);
+    gear.pushCylBetween([0, -1.48, -4.34], [0, -1.72, -4.18], 0.026, 0.026, darkTitanium, 8);
+    gear.pushCylBetween([-0.24, -1.86, -4.08], [0.24, -1.86, -4.08], 0.044, 0.044, chromeSteel, 10);
+    gear.pushDetailedWheel(-0.20, -1.86, -4.08, 0.28, 0.098, tireDark, gearWhite);
+    gear.pushDetailedWheel( 0.20, -1.86, -4.08, 0.28, 0.098, tireDark, gearWhite);
     for (const s of [-1, 1]) {
       gear.pushBox(s * 0.34, -0.78, -4.05, 0.028, 0.34, 0.62, bellySlate);
       gear.pushBox(s * 0.34, -1.12, -4.05, 0.032, 0.024, 0.62, doorRed);
     }
 
-    // Main Gear Bogies (left & right): canted heavy oleo strut, diagonal A-frame brace, chrome shock cylinder, hydraulic actuator, hinged main door, detailed wheel!
+    // Main Gear Bogies (left & right): canted white oleo strut, gleaming chrome shock piston, articulated torque scissors, A-frame braces, open red-rimmed bay doors!
     for (const side of [-1, 1]) {
       const topX = side * 1.48;
       const wheelX = side * 1.94;
       const zMain = 0.88;
-      gear.pushCylBetween([topX, -0.22, zMain], [wheelX - side * 0.14, -1.32, zMain], 0.105, 0.088, gearWhite, 14);
-      gear.pushCylBetween([wheelX - side * 0.14, -1.30, zMain], [wheelX - side * 0.12, -1.80, zMain], 0.064, 0.064, chromeSteel, 12);
-      gear.pushCylBetween([side * 0.92, -0.44, zMain - 0.16], [wheelX - side * 0.14, -1.24, zMain], 0.052, 0.046, darkTitanium, 10); // side brace
-      gear.pushCylBetween([topX, -0.34, zMain + 0.58], [wheelX - side * 0.14, -1.16, zMain + 0.04], 0.046, 0.042, darkTitanium, 10); // aft drag brace
-      gear.pushCylBetween([wheelX - side * 0.14, -1.80, zMain], [wheelX + side * 0.16, -1.80, zMain], 0.055, 0.055, chromeSteel, 10); // stub axle
-      gear.pushDetailedWheel(wheelX + side * 0.06, -1.80, zMain, 0.39, 0.165, tireDark, gearWhite);
-      // Prominent open hinged main gear bay doors + dark recessed wheel-well cavity flanking each main strut!
-      gear.pushBox(side * 1.48, -0.36, zMain + 0.08, 0.28, 0.08, 0.72, cockpitDark);
-      gear.pushBox(side * 1.16, -0.82, zMain + 0.08, 0.036, 0.48, 0.78, bellySlate);
-      gear.pushBox(side * 1.16, -1.30, zMain + 0.08, 0.042, 0.030, 0.78, doorRed);
-      gear.pushBox(side * 1.76, -0.68, zMain + 0.12, 0.032, 0.36, 0.68, pearlSilver);
-      gear.pushBox(side * 1.76, -1.04, zMain + 0.12, 0.038, 0.028, 0.68, doorRed);
+      gear.pushCylBetween([topX, -0.22, zMain], [wheelX - side * 0.14, -1.32, zMain], 0.115, 0.094, gearWhite, 14);
+      gear.pushCylBetween([wheelX - side * 0.14, -1.30, zMain], [wheelX - side * 0.12, -1.80, zMain], 0.070, 0.070, chromeSteel, 12);
+      // Articulated scissor torque link on rear of main oleo strut (clearly visible in chase flare shot!).
+      gear.pushCylBetween([wheelX - side * 0.14, -1.16, zMain + 0.09], [wheelX - side * 0.14, -1.44, zMain + 0.24], 0.026, 0.026, gearWhite, 8);
+      gear.pushCylBetween([wheelX - side * 0.14, -1.44, zMain + 0.24], [wheelX - side * 0.13, -1.70, zMain + 0.09], 0.026, 0.026, gearWhite, 8);
+      gear.pushCylBetween([side * 0.92, -0.44, zMain - 0.16], [wheelX - side * 0.14, -1.24, zMain], 0.056, 0.048, gearWhite, 10);
+      gear.pushCylBetween([topX, -0.34, zMain + 0.58], [wheelX - side * 0.14, -1.16, zMain + 0.04], 0.048, 0.044, darkTitanium, 10);
+      gear.pushCylBetween([wheelX - side * 0.14, -1.80, zMain], [wheelX + side * 0.18, -1.80, zMain], 0.058, 0.058, chromeSteel, 10);
+      gear.pushDetailedWheel(wheelX + side * 0.06, -1.80, zMain, 0.40, 0.168, tireDark, gearWhite);
+      // Recessed wheel-well cavity + angled open hinged bay doors with bright red safety trim.
+      gear.pushBox(side * 1.48, -0.36, zMain + 0.08, 0.30, 0.08, 0.74, cockpitDark);
+      gear.pushBox(side * 1.14, -0.86, zMain + 0.08, 0.038, 0.50, 0.80, pearlSilver);
+      gear.pushBox(side * 1.14, -1.36, zMain + 0.08, 0.044, 0.032, 0.80, doorRed);
+      gear.pushBox(side * 1.78, -0.70, zMain + 0.12, 0.034, 0.38, 0.70, pearlSilver);
+      gear.pushBox(side * 1.78, -1.08, zMain + 0.12, 0.040, 0.030, 0.70, doorRed);
     }
 
     // ---- 7. Smooth 16-Segment Dual-Core Afterburner Plume ----
@@ -738,21 +763,21 @@
             const seg = M.vec3Sub(p1, p0);
             const view = M.vec3Sub(camPos, p0);
             const side = M.vec3Norm(M.vec3Cross(seg, view));
-            const w0 = 0.03 + (1.0 - t0) * 0.10;
-            const w1 = 0.03 + (1.0 - t1) * 0.10;
-            const a0 = Math.pow(t0, 3.2) * (1.0 - Math.pow(t0, 8.0) * 0.40) * 0.16;
-            const a1 = Math.pow(t1, 3.2) * (1.0 - Math.pow(t1, 8.0) * 0.40) * 0.16;
+            const w0 = 0.045 + (1.0 - t0) * 0.16;
+            const w1 = 0.045 + (1.0 - t1) * 0.16;
+            const a0 = Math.pow(t0, 2.8) * (1.0 - Math.pow(t0, 7.0) * 0.55) * 0.12;
+            const a1 = Math.pow(t1, 2.8) * (1.0 - Math.pow(t1, 7.0) * 0.55) * 0.12;
             const p0a = M.vec3Add(p0, M.vec3Scale(side, w0));
             const p0b = M.vec3Sub(p0, M.vec3Scale(side, w0));
             const p1a = M.vec3Add(p1, M.vec3Scale(side, w1));
             const p1b = M.vec3Sub(p1, M.vec3Scale(side, w1));
             out.push(
-              p0a[0], p0a[1], p0a[2], a0,
-              p0b[0], p0b[1], p0b[2], a0,
-              p1a[0], p1a[1], p1a[2], a1,
-              p1a[0], p1a[1], p1a[2], a1,
-              p0b[0], p0b[1], p0b[2], a0,
-              p1b[0], p1b[1], p1b[2], a1
+              p0a[0], p0a[1], p0a[2], a0, -1,
+              p0b[0], p0b[1], p0b[2], a0,  1,
+              p1a[0], p1a[1], p1a[2], a1, -1,
+              p1a[0], p1a[1], p1a[2], a1, -1,
+              p0b[0], p0b[1], p0b[2], a0,  1,
+              p1b[0], p1b[1], p1b[2], a1,  1
             );
           }
         }

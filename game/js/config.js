@@ -108,16 +108,16 @@
     },
     4: {
       name: 'Runway 07 Flare',
-      pos: approachPoint(-26, 18.2),
+      pos: approachPoint(22, 18.8),
       yaw: RWY_HDG_RAD,
-      pitch: 1.6 * DEG,
+      pitch: -0.7 * DEG,
       roll: 0.0,
-      speed: 56,
+      speed: 55,
       throttle: 0.14,
       gearDown: true,
       airbrake: true,
       cameraMode: 'chase',
-      nextRing: 8, // All rings cleared, flaring cleanly over RWY 07 piano keys & 07 markings
+      nextRing: 8, // All rings cleared, flaring smoothly across RWY 07 threshold & piano keys with 2W/2R PAPI
       score: 6450,
       combo: 5,
       fuel: 61,
@@ -140,8 +140,8 @@
       maxX: 1450,
       minZ: -1200,
       maxZ: 1200,
-      gridX: 510,
-      gridZ: 380,
+      gridX: 570,
+      gridZ: 420,
     },
     RUNWAY: {
       name: 'RWY 07',
