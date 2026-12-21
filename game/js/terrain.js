@@ -1,5 +1,5 @@
-// SKYWARD: Alpine Approach — Multi-scale eroded alpine terrain, baked world shadow/AO map,
-// 3-tier far alpine ranges, 4-species alpha-cutout conifer forest, boulders, cloud sea, and RWY 07 complex.
+// SKYWARD: Alpine Approach — Geologically stratified & eroded alpine terrain, 4-tier layered cordilleras,
+// 8-archetype botanical alpine forest, fractured granite boulder clusters, architectural RWY 07 airbase & cloud sea.
 (function (global) {
   'use strict';
 
@@ -41,16 +41,22 @@
     let amp = 0.5;
     let maxAmp = 0;
     let freq = 1;
+    let px = x;
+    let pz = z;
     for (let i = 0; i < octaves; i++) {
-      sum += (gradNoise(x * freq, z * freq) * 0.72 + 0.5) * amp;
+      sum += (gradNoise(px * freq, pz * freq) * 0.72 + 0.5) * amp;
       maxAmp += amp;
+      const nx = px * 0.8 - pz * 0.6;
+      const nz = px * 0.6 + pz * 0.8;
+      px = nx;
+      pz = nz;
       freq *= 2.04;
       amp *= 0.5;
     }
     return sum / maxAmp;
   }
 
-  // Rotated-octave ridged multifractal (carves organic branching alpine arêtes with zero grid alignment).
+  // Rotated-octave ridged multifractal: builds branching knife-edge alpine arêtes & couloir ribs.
   function ridgeFbm(x, z, octaves) {
     let sum = 0;
     let amp = 0.56;
@@ -59,45 +65,57 @@
     let px = x;
     let pz = z;
     for (let i = 0; i < octaves; i++) {
-      const raw = M.clamp(1 - Math.abs(gradNoise(px * freq, pz * freq) * 1.48), 0, 1);
+      const raw = M.clamp(1 - Math.abs(gradNoise(px * freq, pz * freq) * 1.52), 0, 1);
       const n = raw * raw * weight;
-      weight = M.clamp(n * 1.75, 0.16, 1);
+      weight = M.clamp(n * 1.82, 0.14, 1);
       sum += n * amp;
-      // Rotate ~37 deg per octave so secondary ridges radiate organically instead of forming parallel pleats.
       const nx = px * 0.8 - pz * 0.6;
       const nz = px * 0.6 + pz * 0.8;
       px = nx;
       pz = nz;
-      freq *= 2.07;
+      freq *= 2.08;
       amp *= 0.48;
     }
     return sum;
   }
 
-  // Asymmetric curved alpine massif with knife-edge ridge spine, cross-buttresses, and carved glacial cirques (never a cone).
+  // Non-periodic glacial hanging-valley benching (2 organic alpine shelf levels — ZERO horizontal zebra stripes!).
+  function applyGeologicalTerraces(h, x, z, strength) {
+    if (h < 22 || strength <= 0.001) return h;
+    const warp = (fbm2(x * 0.0024 + 1.3, z * 0.0024 - 2.1, 3) - 0.5) * 62.0;
+    const dip = x * 0.018 - z * 0.014;
+    const e = h + dip + warp;
+    // Two natural glacial erosion shoulders (lower moraine terrace ~82m, upper cirque shelf ~205m).
+    const s1 = Math.exp(-Math.pow((e - 82.0) / 26.0, 2.0)) * (82.0 - e) * 0.28;
+    const s2 = Math.exp(-Math.pow((e - 205.0) / 34.0, 2.0)) * (205.0 - e) * 0.24;
+    return h + (s1 + s2) * strength;
+  }
+
+  // Glacial alpine horn & arête massif: 3 radiating asymmetric knife-edge ridges + 2 concave carved cirques + cornice shoulder.
   function alpineMassif(x, z, px, pz, rx, rz, height, angle, ridgeVal, spurVal) {
     const dx0 = x - px;
     const dz0 = z - pz;
     const ca = Math.cos(angle);
     const sa = Math.sin(angle);
-    // Domain-warp massif coords so summit ridges curve naturally instead of forming geometric pyramids.
-    const wx = gradNoise(x * 0.0021 + 1.9, z * 0.0021 - 2.4) * rx * 0.26;
-    const wz = gradNoise(x * 0.0021 - 3.3, z * 0.0021 + 1.6) * rz * 0.26;
+    const wx = gradNoise(x * 0.0022 + 1.9, z * 0.0022 - 2.4) * rx * 0.28;
+    const wz = gradNoise(x * 0.0022 - 3.3, z * 0.0022 + 1.6) * rz * 0.28;
     const lx = ((dx0 + wx) * ca - (dz0 + wz) * sa) / rx;
     const lz = ((dx0 + wx) * sa + (dz0 + wz) * ca) / rz;
     const d = Math.hypot(lx, lz);
-    if (d > 2.25) return 0;
+    if (d > 2.30) return 0;
 
-    // Primary knife-edge arête spine + diagonal buttress spur + dual concave glacial cirque bowls.
-    const spine = Math.exp(-Math.abs(lz) * 2.2) * Math.max(0, 1 - Math.abs(lx) * 0.62);
-    const crossSpur = Math.exp(-Math.abs(lx - lz * 0.58) * 2.7) * Math.max(0, 1 - d * 0.56) * 0.64;
-    const cirqueCarve =
-      Math.exp(-Math.hypot(lx - 0.38, lz + 0.42) * 2.85) * 0.30 +
-      Math.exp(-Math.hypot(lx + 0.42, lz - 0.36) * 2.95) * 0.25;
+    // 3 radiating asymmetric arête spines (primary ridge, diagonal buttress, secondary counter-spur) — zero circular dome!
+    const spineMain = Math.exp(-Math.abs(lz + lx * 0.14 * lx) * 2.55) * Math.max(0, 1 - Math.abs(lx) * 0.56);
+    const spurA = Math.exp(-Math.abs(lx - lz * 0.64) * 3.10) * Math.max(0, 1 - d * 0.54) * 0.72;
+    const spurB = Math.exp(-Math.abs(lx + lz * 0.82 - 0.18) * 3.30) * Math.max(0, 1 - d * 0.58) * 0.54;
 
-    const env = Math.pow(Math.max(0, 1 - d / 2.25), 1.62);
-    const structure = M.clamp(0.40 + spine * 0.74 + crossSpur * 0.50 - cirqueCarve, 0.14, 1.40);
-    const detail = 0.60 + ridgeVal * 0.58 + spurVal * 0.28;
+    // Deep concave glacial cirque bowls scoop out opposite faces between the arête arms.
+    const cirqueA = Math.exp(-Math.pow(Math.hypot(lx - 0.36, lz + 0.46) * 2.45, 1.8)) * 0.42;
+    const cirqueB = Math.exp(-Math.pow(Math.hypot(lx + 0.44, lz - 0.34) * 2.60, 1.8)) * 0.36;
+
+    const env = Math.pow(Math.max(0, 1 - d / 2.30), 1.54);
+    const structure = M.clamp(0.32 + spineMain * 0.78 + Math.max(spurA, spurB) * 0.52 - cirqueA - cirqueB, 0.10, 1.44);
+    const detail = 0.56 + ridgeVal * 0.64 + spurVal * 0.30;
     return height * env * structure * detail;
   }
 
@@ -126,16 +144,16 @@
 
   // Protection mask [0..1]: 0 on runway island, final approach, and fjord water channel; 1 on mountain flanks.
   function computeErosionMask(x, z, h) {
-    if (h < 4.5) return 0;
+    if (h < 4.0) return 0;
     const local = worldToRunwayLocal(x, z);
     const rwyClear = Math.max(
-      M.smoothstep(340, 425, Math.abs(local.along)),
-      M.smoothstep(115, 190, Math.abs(local.across - 12))
+      M.smoothstep(345, 430, Math.abs(local.along)),
+      M.smoothstep(120, 195, Math.abs(local.across - 12))
     );
     const cZ = fjordCenterZ(x);
     const channelHalfW = x < -200 ? 136 : 178;
-    const canyonClear = M.smoothstep(channelHalfW * 0.96, channelHalfW * 1.46, Math.abs(z - cZ));
-    return rwyClear * canyonClear * M.smoothstep(4.5, 20.0, h);
+    const canyonClear = M.smoothstep(channelHalfW * 0.96, channelHalfW * 1.44, Math.abs(z - cZ));
+    return rwyClear * canyonClear * M.smoothstep(4.0, 18.0, h);
   }
 
   // Analytic macro+meso alpine heightfield before hydraulic/thermal erosion (strictly preserves route & RWY 07).
@@ -144,77 +162,88 @@
     const local = worldToRunwayLocal(x, z);
 
     // 1. Open fjord bay around the runway island & final approach corridor.
-    const bayDist = Math.hypot((x - 420) / 760, (z + 250) / 560);
+    const bayDist = Math.hypot((x - 420) / 770, (z + 250) / 570);
     const inBay = 1 - M.smoothstep(0.68, 1.18, bayDist);
 
-    // 2. Glaciated fjord channel with stepped coastal benches & sweeping alpine shoulders.
+    // 2. Glaciated U-shaped fjord trough with stepped littoral rock benches & hanging side-valleys.
     const cZ = fjordCenterZ(x);
     const distChannel = Math.abs(z - cZ);
     const channelHalfW = x < -200 ? 134 : 176;
-    const coveWiggle = (fbm2(x * 0.0042 + 2.3, z * 0.0042 - 1.1, 3) - 0.34) * 68;
+    const coveWiggle = (fbm2(x * 0.0044 + 2.3, z * 0.0044 - 1.1, 3) - 0.34) * 74;
     const effDist = Math.max(0, distChannel - Math.max(0, coveWiggle));
 
-    // Two-stage glacial trough: broad forested coastal benches -> stepped sunlit alpine massifs framing the sky!
-    const benchMask = M.smoothstep(channelHalfW * 0.82, channelHalfW * 1.62, effDist);
-    const massifMask = M.smoothstep(channelHalfW * 1.32, channelHalfW * 3.55, effDist);
+    // Parabolic U-valley transition: crisp coastal shelf -> forested moraine terrace -> towering rock-buttress massif.
+    const shoreShelf = M.smoothstep(channelHalfW * 0.78, channelHalfW * 1.12, effDist);
+    const benchMask  = M.smoothstep(channelHalfW * 0.90, channelHalfW * 1.65, effDist);
+    const massifMask = M.smoothstep(channelHalfW * 1.36, channelHalfW * 3.45, effDist);
 
-    // Domain-warped multiplicative ridged multifractal + hanging side-valleys (breaks up extruded canyon walls).
-    const warpX = (fbm2(x * 0.0014 + 4.2, z * 0.0014 - 2.8, 3) - 0.5) * 320;
-    const warpZ = (fbm2(x * 0.0014 - 3.7, z * 0.0014 + 5.1, 3) - 0.5) * 320;
-    const baseHills = fbm2((x + warpX * 0.5) * 0.0012 - 1.2, (z + warpZ * 0.5) * 0.0012 + 2.4, 4);
-    const nLarge = ridgeFbm((x + warpX) * 0.00155 + 3.1, (z + warpZ) * 0.00155 - 1.7, 5);
-    const nSpur = ridgeFbm((x - warpZ * 0.35) * 0.0044 - 1.9, (z + warpX * 0.35) * 0.0044 + 2.7, 4);
-    const nCrag = (ridgeFbm(x * 0.0108 + 0.6, z * 0.0108 - 0.8, 3) - 0.32) * 36;
+    // Domain-warped multiplicative ridged multifractal + branching tributary glacial valleys.
+    const warpX = (fbm2(x * 0.00145 + 4.2, z * 0.00145 - 2.8, 3) - 0.5) * 340;
+    const warpZ = (fbm2(x * 0.00145 - 3.7, z * 0.00145 + 5.1, 3) - 0.5) * 340;
+    const baseHills = fbm2((x + warpX * 0.48) * 0.00125 - 1.2, (z + warpZ * 0.48) * 0.00125 + 2.4, 4);
+    const nLarge = ridgeFbm((x + warpX) * 0.00162 + 3.1, (z + warpZ) * 0.00162 - 1.7, 5);
+    const nSpur  = ridgeFbm((x - warpZ * 0.38) * 0.0048 - 1.9, (z + warpX * 0.38) * 0.0048 + 2.7, 4);
+    const nCrag  = (ridgeFbm(x * 0.0118 + 0.6, z * 0.0118 - 0.8, 3) - 0.34) * 42;
 
-    // Hanging tributary alpine side-valleys carve rhythmic shoulders & jagged crests along canyon flanks.
-    const sideValley = fbm2(x * 0.0030 + 7.1, z * 0.0019 - 3.4, 3);
-    const shoulderMod = 0.56 + 0.68 * M.smoothstep(0.22, 0.78, sideValley);
+    // Hanging tributary U-valleys carve rhythmic glacial amphitheaters & buttress prows along the canyon walls!
+    const sideValley = fbm2(x * 0.0033 + 7.1, z * 0.0021 - 3.4, 3);
+    const shoulderMod = 0.52 + 0.76 * M.smoothstep(0.20, 0.78, sideValley);
 
-    const lowerBench = benchMask * (38 + baseHills * 44 + nSpur * 30);
-    const upperMassif = massifMask * shoulderMod * (98 + nLarge * (235 + baseHills * 175) + nSpur * 92);
-    let h = -22 + lowerBench + upperMassif + massifMask * nCrag;
+    // Coastal littoral bench + crisp rock-crag buttress detail on lower/mid canyon flanks (eliminates soft clay slopes!).
+    const littoralBench = shoreShelf * (14 + fbm2(x * 0.014, z * 0.014, 2) * 10);
+    const lowerBench    = benchMask * (26 + baseHills * 40 + nSpur * 38 + nCrag * 0.45);
+    const upperMassif   = massifMask * shoulderMod * (94 + nLarge * (242 + baseHills * 172) + nSpur * 96);
+    let h = -22 + littoralBench + lowerBench + upperMassif + massifMask * nCrag * 0.85;
 
-    // Iconic asymmetric Twin-Peak Cathedral Massif + sculpted alpine peaks framing an open golden sunset pass!
-    const canyonClear = M.smoothstep(channelHalfW * 0.96, channelHalfW * 2.25, effDist);
-    const northCathedral = alpineMassif(x, z,  210, -980, 420, 360, 410,  0.46, nLarge, nSpur);
-    const twinPeakNorth  = alpineMassif(x, z, 1340, -610, 360, 300, 430, -0.54, nLarge, nSpur);
-    const twinPeakSouth  = alpineMassif(x, z, 1360, -240, 340, 290, 375,  0.34, nSpur,  nLarge);
-    const seMassif       = alpineMassif(x, z, 1140,  470, 375, 340, 355, -0.45, nSpur,  nLarge);
-    const southCanyonPk  = alpineMassif(x, z, -800,  720, 380, 330, 385,  0.52, nLarge, nSpur);
-    const northCanyonPk  = alpineMassif(x, z, -900, -150, 340, 300, 355, -0.36, nLarge, nSpur);
-    const midNorthSpur   = alpineMassif(x, z, -280, -540, 320, 270, 340,  0.65, nSpur,  nLarge);
-    const midSouthSpur   = alpineMassif(x, z, -180,  640, 345, 295, 345, -0.52, nLarge, nSpur);
+    // Sculpted 3-arête glacial massifs framing the fjord canyon and sunset pass (open pass along RWY 07 centerline!).
+    const canyonClear = M.smoothstep(channelHalfW * 0.98, channelHalfW * 2.22, effDist);
+    const northCathedral = alpineMassif(x, z,  200, -970, 440, 370, 415,  0.46, nLarge, nSpur);
+    const twinPeakNorth  = alpineMassif(x, z, 1340, -680, 380, 310, 420, -0.54, nLarge, nSpur);
+    const twinPeakSouth  = alpineMassif(x, z, 1370, -140, 360, 300, 365,  0.34, nSpur,  nLarge);
+    const seMassif       = alpineMassif(x, z, 1130,  490, 385, 345, 355, -0.45, nSpur,  nLarge);
+    const southCanyonPk  = alpineMassif(x, z, -810,  710, 390, 340, 390,  0.52, nLarge, nSpur);
+    const northCanyonPk  = alpineMassif(x, z, -910, -155, 350, 310, 355, -0.36, nLarge, nSpur);
+    const midNorthSpur   = alpineMassif(x, z, -280, -545, 330, 275, 345,  0.65, nSpur,  nLarge);
+    const midSouthSpur   = alpineMassif(x, z, -175,  645, 355, 305, 350, -0.52, nLarge, nSpur);
     h += canyonClear * (
       northCathedral + twinPeakNorth + twinPeakSouth + seMassif +
       southCanyonPk + northCanyonPk + midNorthSpur + midSouthSpur
     );
 
+    // Apply subtle regional geological rock-strata benches on mountain flanks (breaks up marshmallow slopes!).
+    if (h > 22 && inBay < 0.7) {
+      h = applyGeologicalTerraces(h, x, z, 0.34 * canyonClear * (1 - inBay));
+    }
+
     // Carve open bay waters while keeping outer alpine massifs towering cleanly behind RWY 07.
     h = M.lerp(h, -18, inBay * 0.94);
 
-    // 4. Rugged craggy coastal basalt headland for RWY 07 (100% flat runway core, organic rocky shoreline, approach clear).
-    const shoreWarpA = (fbm2(x * 0.011 + 3.1, z * 0.011 - 1.7, 3) - 0.5) * 40;
-    const shoreWarpB = (fbm2(x * 0.025 - 2.4, z * 0.025 + 4.3, 2) - 0.5) * 16;
-    const coreMetric = Math.pow(Math.abs(local.along) / 316, 6) + Math.pow(Math.abs(local.across - 12) / 86, 6);
-    const coreFlat = 1 - M.smoothstep(0.55, 1.05, coreMetric);
+    // 4. Engineered Terraced Basalt Promontory for RWY 07 (100% flat runway deck, crisp rocky escarpment flanks — ZERO smooth potato mound!).
+    const shoreWarpA = (fbm2(x * 0.013 + 3.1, z * 0.013 - 1.7, 3) - 0.5) * 44;
+    const shoreWarpB = (ridgeFbm(x * 0.028 - 2.4, z * 0.028 + 4.3, 2) - 0.45) * 20;
+    const coreMetric = Math.pow(Math.abs(local.along) / 312, 8) + Math.pow(Math.abs(local.across - 12) / 84, 8);
+    const coreFlat = 1 - M.smoothstep(0.50, 1.02, coreMetric);
 
-    const outerAlong = (Math.abs(local.along) + shoreWarpA) / 364;
-    const outerAcross = (Math.abs(local.across - 12) + shoreWarpA * 0.50 + shoreWarpB) / 122;
-    const outerMetric = Math.pow(Math.max(0, outerAlong), 4) + Math.pow(Math.max(0, outerAcross), 4);
-    const outerBlend = 1 - M.smoothstep(0.52, 1.32, outerMetric);
+    // Stepped coastal basalt cliff rim drops steeply from +14m plateau down to a rocky +2.5m littoral shelf, then into bay.
+    const outerAlong = (Math.abs(local.along) + shoreWarpA * 0.72) / 348;
+    const outerAcross = (Math.abs(local.across - 12) + shoreWarpA * 0.46 + shoreWarpB) / 114;
+    const outerMetric = Math.pow(Math.max(0, outerAlong), 5) + Math.pow(Math.max(0, outerAcross), 5);
+    const outerBlend = 1 - M.smoothstep(0.60, 1.24, outerMetric);
     if (outerBlend > 0.001) {
-      // Suppress rocky bluff crags strictly along the RWY 07 approach centerline so short-final flare never clips rock!
-      const appCenterGuard = local.along < -250 ? M.smoothstep(38, 76, Math.abs(local.across)) : 1.0;
-      const bluffCrag = (ridgeFbm(x * 0.022 + 1.2, z * 0.022 - 0.9, 3) - 0.42) * 7.5 * (1 - coreFlat) * appCenterGuard;
-      const targetH = Math.min(r.elevation + Math.max(bluffCrag, -4.5) * outerBlend, r.elevation + 3.0 * appCenterGuard);
+      const appCenterGuard = local.along < -250 ? M.smoothstep(40, 78, Math.abs(local.across)) : 1.0;
+      const rockyLedge = (ridgeFbm(x * 0.024 + 1.2, z * 0.024 - 0.9, 3) - 0.40) * 8.5 * (1 - coreFlat) * appCenterGuard;
+      // Stepped sea-cliff profile: plateau (+14m) -> sharp rock cliff drop -> narrow rocky littoral bench (+2.4m) -> deep bay.
+      const shelfStep = M.smoothstep(0.28, 0.74, outerBlend);
+      const bluffH = M.lerp(2.2, r.elevation, shelfStep) + rockyLedge * 0.55;
+      const targetH = Math.min(bluffH, r.elevation + 2.8 * appCenterGuard);
       h = M.lerp(h, targetH, outerBlend);
       if (coreFlat > 0.001) h = M.lerp(h, r.elevation, coreFlat);
     }
 
-    // Strictly guarantee clear final approach corridor over bay up to western RWY 07 embankment (prevents autopilot clip).
+    // Strictly guarantee clear final approach corridor over bay up to western RWY 07 seawall (prevents autopilot clip).
     if (local.along < -290 && local.along > -980 && Math.abs(local.across) < 160) {
       const appFade = (1 - M.smoothstep(75, 160, Math.abs(local.across))) *
-        M.smoothstep(-980, -760, local.along) * (1 - M.smoothstep(-345, -290, local.along));
+        M.smoothstep(-980, -760, local.along) * (1 - M.smoothstep(-340, -290, local.along));
       h = M.lerp(h, -16, appFade);
     }
 
@@ -249,27 +278,27 @@
       }
     }
 
-    // Pass 1: Hydraulic droplet erosion (32,000 droplets carve branching alpine couloirs & alluvial scree fans).
+    // Pass 1: Dense Hydraulic Droplet Erosion (64,000 droplets incise dendritic branching couloir networks & scree fans!).
     let seed = 20261221;
     function rand() {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
     }
 
-    const droplets = 32000;
-    const maxSteps = 54;
-    const inertia = 0.36;
-    const capFactor = 5.2;
-    const erodeRate = 0.22;
+    const droplets = 64000;
+    const maxSteps = 62;
+    const inertia = 0.30;
+    const capFactor = 5.8;
+    const erodeRate = 0.25;
     const depositRate = 0.28;
-    const evapRate = 0.022;
-    const gravity = 4.0;
+    const evapRate = 0.019;
+    const gravity = 4.2;
 
     for (let d = 0; d < droplets; d++) {
       let px = 2 + rand() * (nx - 4);
       let pz = 2 + rand() * (nz - 4);
       const startIdx = (pz | 0) * stride + (px | 0);
-      if (protect[startIdx] < 0.22 || heights[startIdx] < 22) continue;
+      if (protect[startIdx] < 0.20 || heights[startIdx] < 20) continue;
 
       let dirX = 0;
       let dirZ = 0;
@@ -338,8 +367,8 @@
         } else {
           const erode = Math.min((cap - sediment) * erodeRate, -dH);
           sediment += erode;
-          const eCore = erode * 0.36;
-          const eCard = erode * 0.11;
+          const eCore = erode * 0.40;
+          const eCard = erode * 0.10;
           const eDiag = erode * 0.05;
           const e00 = eCore * w00 * protect[i00];
           const e10 = eCore * w10 * protect[i10];
@@ -371,26 +400,33 @@
       }
     }
 
-    // Pass 2: Thermal talus relaxation (4 passes build natural scree aprons & eliminate single-cell spikes).
-    const talusThresh = 8.4;
-    for (let pass = 0; pass < 4; pass++) {
+    // Pass 2: Thermal talus relaxation + single-cell sawtooth spike smoothing (5 passes build crisp scree aprons & clean arêtes).
+    const talusThresh = 7.0;
+    for (let pass = 0; pass < 5; pass++) {
       for (let iz = 1; iz < nz; iz++) {
         for (let ix = 1; ix < nx; ix++) {
           const idx = iz * stride + ix;
           const pm = protect[idx];
           if (pm < 0.12) continue;
           const h = heights[idx];
+          const hL = heights[idx - 1], hR = heights[idx + 1];
+          const hD = heights[idx - stride], hU = heights[idx + stride];
+          // Gently suppress isolated single-cell needle spikes along high crests while preserving sharp ridges.
+          const nbrAvg = (hL + hR + hD + hU) * 0.25;
+          if (h - nbrAvg > 6.5) {
+            heights[idx] -= (h - nbrAvg - 6.5) * 0.35 * pm;
+          }
           let maxDiff = 0;
           let lowIdx = -1;
-          let diff = h - heights[idx - 1]; if (diff > maxDiff) { maxDiff = diff; lowIdx = idx - 1; }
-          diff = h - heights[idx + 1]; if (diff > maxDiff) { maxDiff = diff; lowIdx = idx + 1; }
-          diff = h - heights[idx - stride]; if (diff > maxDiff) { maxDiff = diff; lowIdx = idx - stride; }
-          diff = h - heights[idx + stride]; if (diff > maxDiff) { maxDiff = diff; lowIdx = idx + stride; }
+          let diff = h - hL; if (diff > maxDiff) { maxDiff = diff; lowIdx = idx - 1; }
+          diff = h - hR; if (diff > maxDiff) { maxDiff = diff; lowIdx = idx + 1; }
+          diff = h - hD; if (diff > maxDiff) { maxDiff = diff; lowIdx = idx - stride; }
+          diff = h - hU; if (diff > maxDiff) { maxDiff = diff; lowIdx = idx + stride; }
           if (maxDiff > talusThresh && lowIdx >= 0 && protect[lowIdx] > 0.12) {
             const move = (maxDiff - talusThresh) * 0.24 * pm * protect[lowIdx];
             heights[idx] -= move;
             heights[lowIdx] += move;
-            erosionMap[lowIdx] += move * 0.90;
+            erosionMap[lowIdx] += move * 0.92;
           }
         }
       }
@@ -408,17 +444,16 @@
       [1, 0], [-1, 0], [0, 1], [0, -1],
       [0.707, 0.707], [-0.707, 0.707], [0.707, -0.707], [-0.707, -0.707],
     ];
-    const aoRadii = [3, 9, 20];
+    const aoRadii = [3, 10, 22];
 
     for (let iz = 0; iz <= nz; iz++) {
       for (let ix = 0; ix <= nx; ix++) {
         const idx = iz * stride + ix;
         const h0 = Math.max(heights[idx], 0);
 
-        // Adaptive raymarch toward golden-hour sun for crisp-yet-soft alpine mountain cast shadows.
         let minClear = 1.0;
-        let distM = 12.0;
-        for (let step = 0; step < 28; step++) {
+        let distM = 11.0;
+        for (let step = 0; step < 30; step++) {
           const rx = ix + sStepX * distM;
           const rz = iz + sStepZ * distM;
           if (rx < 0 || rx >= nx || rz < 0 || rz >= nz) break;
@@ -433,16 +468,15 @@
             heights[ri0 + stride] * (1 - rfx) * rfz +
             heights[ri0 + stride + 1] * rfx * rfz;
           const rayY = h0 + distM * sunTan;
-          const margin = (rayY - sh) / (distM * 0.08 + 4.5);
+          const margin = (rayY - sh) / (distM * 0.075 + 4.2);
           if (margin < minClear) {
             minClear = margin;
             if (minClear <= -0.5) break;
           }
-          distM += 12.0 + step * 3.8;
+          distM += 11.0 + step * 3.5;
         }
-        const sunVis = M.smoothstep(-0.32, 0.65, minClear);
+        const sunVis = M.smoothstep(-0.30, 0.62, minClear);
 
-        // 8-direction multi-radius horizon Sky-AO (deepens valleys/cirques, opens high crests).
         let occSum = 0;
         for (let d = 0; d < 8; d++) {
           let maxSlope = 0;
@@ -452,15 +486,15 @@
             const az = Math.min(nz, Math.max(0, (iz + aoDirs[d][1] * rad + 0.5) | 0));
             const dh = heights[az * stride + ax] - h0;
             if (dh > 0) {
-              const sl = dh / (rad * 7.6);
+              const sl = dh / (rad * 6.8);
               if (sl > maxSlope) maxSlope = sl;
             }
           }
-          occSum += Math.atan(maxSlope * 1.15) / (Math.PI * 0.5);
+          occSum += Math.atan(maxSlope * 1.18) / (Math.PI * 0.5);
         }
-        const skyAO = M.clamp(1.0 - (occSum / 8.0) * 0.90, 0.24, 1.0);
+        const skyAO = M.clamp(1.0 - (occSum / 8.0) * 0.92, 0.22, 1.0);
         const normH = M.clamp((heights[idx] + 30.0) / 620.0, 0.0, 1.0);
-        const snowTrap = M.clamp(0.48 - erosionMap[idx] * 0.085 + (1.0 - skyAO) * 0.36, 0.0, 1.0);
+        const snowTrap = M.clamp(0.48 - erosionMap[idx] * 0.085 + (1.0 - skyAO) * 0.38, 0.0, 1.0);
 
         const o = idx * 4;
         worldMapData[o + 0] = Math.round(sunVis * 255);
@@ -510,7 +544,7 @@
   }
 
   function sampleTerrainNormal(x, z) {
-    const eps = 3.2;
+    const eps = 3.0;
     const hL = sampleTerrainHeight(x - eps, z);
     const hR = sampleTerrainHeight(x + eps, z);
     const hD = sampleTerrainHeight(x, z - eps);
@@ -532,11 +566,12 @@
     };
   }
 
-  // Build 4 seamless Uint16 terrain chunks (2x2 of 220x160 = 35,581 verts/chunk -> smooth ~7.5m resolution).
+  // Build 6 seamless Uint16 terrain chunks (3x2 of 170x190 = 32,661 verts/chunk -> crisp ~6.5m resolution).
   function buildTerrainMesh() {
     const hf = ensureHeightfield();
     const { nx, nz, stride, dx, dz, heights, erosionMap, minX, minZ } = hf;
-    const midX = nx >> 1;
+    const x1 = Math.floor(nx / 3);
+    const x2 = Math.floor((nx * 2) / 3);
     const midZ = nz >> 1;
 
     function buildChunk(ixStart, ixEnd, izStart, izEnd) {
@@ -581,13 +616,13 @@
             heights[iz * stride + ix5a] + heights[iz * stride + ix5b] +
             heights[iz5a * stride + ix] + heights[iz5b * stride + ix]
           ) * 0.25;
-          const lap = (y - avg1) * 0.42 + (y - avg2) * 0.36 + (y - avg5) * 0.22;
-          const ridgeConvexity = M.clamp(0.5 + lap * 0.048, 0, 1);
+          const lap = (y - avg1) * 0.44 + (y - avg2) * 0.36 + (y - avg5) * 0.20;
+          const ridgeConvexity = M.clamp(0.5 + lap * 0.056, 0, 1);
 
           const eVal = erosionMap[idx];
-          const erosionSignal = M.clamp(0.5 + eVal * 0.11, 0, 1);
-          const gullyDark = M.clamp(-eVal * 0.06, 0, 0.26);
-          const cavityAO = M.clamp(0.46 + ridgeConvexity * 0.44 + M.smoothstep(0, 220, y) * 0.14 - gullyDark, 0.28, 1.0);
+          const erosionSignal = M.clamp(0.5 + eVal * 0.125, 0, 1);
+          const gullyDark = M.clamp(-eVal * 0.068, 0, 0.28);
+          const cavityAO = M.clamp(0.45 + ridgeConvexity * 0.45 + M.smoothstep(0, 220, y) * 0.14 - gullyDark, 0.26, 1.0);
 
           verts[vi++] = x; verts[vi++] = y; verts[vi++] = z;
           verts[vi++] = norm[0]; verts[vi++] = norm[1]; verts[vi++] = norm[2];
@@ -611,23 +646,27 @@
 
     return {
       chunks: [
-        buildChunk(0, midX, 0, midZ),
-        buildChunk(midX, nx, 0, midZ),
-        buildChunk(0, midX, midZ, nz),
-        buildChunk(midX, nx, midZ, nz),
+        buildChunk(0, x1, 0, midZ),
+        buildChunk(x1, x2, 0, midZ),
+        buildChunk(x2, nx, 0, midZ),
+        buildChunk(0, x1, midZ, nz),
+        buildChunk(x1, x2, midZ, nz),
+        buildChunk(x2, nx, midZ, nz),
       ],
     };
   }
 
-  // 1:1 exact terrain-aligned bathymetry water mesh split into 2 Uint16 chunks (eliminates coastal clipping triangles!).
+  // 1:1 exact terrain-aligned bathymetry water mesh split into 3x2 Uint16 chunks (zero shoreline clipping triangles!).
   function buildWaterMesh() {
     const hf = ensureHeightfield();
     const { nx, nz, stride, dx, dz, heights, minX, minZ, maxX, maxZ } = hf;
-    const midX = nx >> 1;
+    const x1 = Math.floor(nx / 3);
+    const x2 = Math.floor((nx * 2) / 3);
+    const midZ = nz >> 1;
 
     function cliffHeightAround(ix, iz) {
       let maxH = 0;
-      const rad = 7;
+      const rad = 8;
       for (let dzOff = -rad; dzOff <= rad; dzOff += rad) {
         const jz = Math.min(nz, Math.max(0, iz + dzOff));
         for (let dxOff = -rad; dxOff <= rad; dxOff += rad) {
@@ -639,15 +678,16 @@
       return M.clamp(maxH / 180, 0, 1);
     }
 
-    function buildWaterChunk(ixStart, ixEnd, includeSkirt) {
+    function buildWaterChunk(ixStart, ixEnd, izStart, izEnd, includeSkirt) {
       const cNx = ixEnd - ixStart;
-      const remap = new Int32Array((cNx + 1) * (nz + 1));
+      const cNz = izEnd - izStart;
+      const remap = new Int32Array((cNx + 1) * (cNz + 1));
       remap.fill(-1);
       const vList = [];
       const idxList = [];
 
       function getVert(ix, iz) {
-        const key = iz * (cNx + 1) + (ix - ixStart);
+        const key = (iz - izStart) * (cNx + 1) + (ix - ixStart);
         let id = remap[key];
         if (id >= 0) return id;
         id = vList.length / 5;
@@ -661,14 +701,13 @@
         return id;
       }
 
-      for (let iz = 0; iz < nz; iz++) {
+      for (let iz = izStart; iz < izEnd; iz++) {
         for (let ix = ixStart; ix < ixEnd; ix++) {
           const g00 = iz * stride + ix;
           const d00 = -heights[g00];
           const d10 = -heights[g00 + 1];
           const d01 = -heights[g00 + stride];
           const d11 = -heights[g00 + stride + 1];
-          // Skip quads buried deep inside solid mountain/island interiors.
           if (d00 < -3.5 && d10 < -3.5 && d01 < -3.5 && d11 < -3.5) continue;
           const a = getVert(ix, iz);
           const b = getVert(ix + 1, iz);
@@ -703,23 +742,28 @@
 
     return {
       chunks: [
-        buildWaterChunk(0, midX, false),
-        buildWaterChunk(midX, nx, true),
+        buildWaterChunk(0, x1, 0, midZ, false),
+        buildWaterChunk(x1, x2, 0, midZ, false),
+        buildWaterChunk(x2, nx, 0, midZ, false),
+        buildWaterChunk(0, x1, midZ, nz, false),
+        buildWaterChunk(x1, x2, midZ, nz, false),
+        buildWaterChunk(x2, nx, midZ, nz, true),
       ],
     };
   }
 
-  // 4-tier jagged serrated Alpine Cordilleras (high-resolution domain-warped arêtes & cirques — ZERO smooth cones!).
+  // 4-tier staggered Majestic Alpine Cordilleras (towering layered glacial ranges with sculpted arêtes & saddles — ZERO flat mounds or needle cones!).
   function buildFarMountainsMesh() {
     const data = [];
     const rings = [
-      { rInner: 1620, rOuter: 2380, baseH: 260, peakAmp: 360, segs: 280, rows: 16, seed: 1.4 },
-      { rInner: 2240, rOuter: 3180, baseH: 370, peakAmp: 460, segs: 288, rows: 16, seed: 4.9 },
-      { rInner: 3020, rOuter: 4140, baseH: 470, peakAmp: 560, segs: 288, rows: 14, seed: 8.3 },
-      { rInner: 3920, rOuter: 5280, baseH: 580, peakAmp: 660, segs: 264, rows: 12, seed: 12.1 },
+      { rInner: 1620, rOuter: 2320, baseH: 260, peakAmp: 380, segs: 300, rows: 16, seed: 1.7, valleyDip: 0.22, valleyW: 0.26 },
+      { rInner: 2280, rOuter: 3220, baseH: 390, peakAmp: 490, segs: 300, rows: 16, seed: 5.3, valleyDip: 0.48, valleyW: 0.20 },
+      { rInner: 3160, rOuter: 4260, baseH: 520, peakAmp: 610, segs: 288, rows: 14, seed: 9.1, valleyDip: 0.72, valleyW: 0.15 },
+      { rInner: 4160, rOuter: 5450, baseH: 660, peakAmp: 740, segs: 264, rows: 12, seed: 13.4, valleyDip: 0.88, valleyW: 0.10 },
     ];
+    const rwyAz = Math.atan2(CFG.RUNWAY.dir[2], CFG.RUNWAY.dir[0]);
     const sunAz = Math.atan2(CFG.SUN_DIR[2], CFG.SUN_DIR[0]);
-    const cx = -120, cz = -80;
+    const cx = -100, cz = -80;
 
     function pushV(p, n, conv, erosionSig, ao) {
       data.push(p[0], p[1], p[2], n[0], n[1], n[2], conv, erosionSig, ao);
@@ -732,35 +776,36 @@
       const grid = [];
 
       function sampleFarH(ang, u) {
-        // Warped undulating ridge spine position prevents monotonous symmetric roof-line slopes.
-        const crestU = 0.44 +
-          (fbm2(Math.cos(ang) * 2.1 + cfg.seed, Math.sin(ang) * 2.1 - cfg.seed, 2) - 0.5) * 0.26;
-        const distCrest = Math.abs(u - crestU) / Math.max(crestU, 1 - crestU);
-        const profile = Math.pow(M.clamp(1 - distCrest, 0, 1), 1.48) *
-          M.smoothstep(0.0, 0.14, u) * (1 - M.smoothstep(0.86, 1.0, u));
+        const crestU = 0.42 +
+          (fbm2(Math.cos(ang) * 2.2 + cfg.seed, Math.sin(ang) * 2.2 - cfg.seed, 2) - 0.5) * 0.28;
+        const sideDiff = u - crestU;
+        const asym = sideDiff < 0 ? 1.24 : 0.86;
+        const distCrest = Math.abs(sideDiff) * asym / Math.max(crestU, 1 - crestU);
+        const profile = Math.pow(M.clamp(1 - distCrest, 0, 1), 1.32) *
+          M.smoothstep(0.0, 0.12, u) * (1 - M.smoothstep(0.86, 1.0, u));
         const r = M.lerp(cfg.rInner, cfg.rOuter, u);
         const x = cx + Math.cos(ang) * r;
         const z = cz + Math.sin(ang) * r;
 
-        // Open golden sunset valley pass aligned to SUN_DIR so low beams pour cleanly across the fjord bay.
-        const dSun = Math.atan2(Math.sin(ang - sunAz), Math.cos(ang - sunAz));
-        const absSun = Math.abs(dSun);
-        const sunsetPass = 0.34 + 0.66 * M.smoothstep(0.06, 0.30, absSun);
+        // Tier 1 opens a dramatic glacial fjord portal along RWY 07 & sun pass so Tiers 2, 3, and 4 rise in grand layered depth behind it!
+        const dSun = Math.abs(Math.atan2(Math.sin(ang - sunAz), Math.cos(ang - sunAz)));
+        const dRwy = Math.abs(Math.atan2(Math.sin(ang - rwyAz), Math.cos(ang - rwyAz)));
+        const sunPass = Math.max(cfg.valleyDip, 0.34 + ri * 0.14) + (1 - Math.max(cfg.valleyDip, 0.34 + ri * 0.14)) * M.smoothstep(0.04, cfg.valleyW + 0.06, dSun);
+        const rwyPass = cfg.valleyDip + (1 - cfg.valleyDip) * M.smoothstep(0.03, cfg.valleyW, dRwy);
+        const corridorMod = Math.min(sunPass, rwyPass);
 
-        // Multi-scale domain-warped rotated ridged multifractal creates authentic jagged alpine peaks & serrated spurs!
-        const wx = (fbm2(x * 0.0007 + cfg.seed, z * 0.0007 - cfg.seed, 3) - 0.5) * 380;
-        const wz = (fbm2(x * 0.0007 - cfg.seed, z * 0.0007 + cfg.seed, 3) - 0.5) * 380;
-        const rMain  = ridgeFbm((x + wx) * 0.00125 + cfg.seed, (z + wz) * 0.00125 - cfg.seed, 5);
-        const rSpur  = ridgeFbm((x - wz * 0.4) * 0.0036 - cfg.seed, (z + wx * 0.4) * 0.0036 + cfg.seed * 0.7, 4);
-        const rCrag  = ridgeFbm(x * 0.0095 + cfg.seed * 1.4, z * 0.0095 - cfg.seed, 3);
-        const rNotch = fbm2(x * 0.0019 + cfg.seed * 2.1, z * 0.0019 - cfg.seed, 3);
+        // Domain-warped alpine cordillera ridges with sculpted asymmetric horns, cirque saddles & broad buttress spurs!
+        const wx = (fbm2(x * 0.00058 + cfg.seed, z * 0.00058 - cfg.seed, 3) - 0.5) * 440;
+        const wz = (fbm2(x * 0.00058 - cfg.seed, z * 0.00058 + cfg.seed, 3) - 0.5) * 440;
+        const rMain  = ridgeFbm((x + wx) * 0.00108 + cfg.seed, (z + wz) * 0.00108 - cfg.seed, 5);
+        const rSpur  = ridgeFbm((x - wz * 0.38) * 0.0029 - cfg.seed, (z + wx * 0.38) * 0.0029 + cfg.seed * 0.7, 4);
+        const rBroad = fbm2(x * 0.0016 + cfg.seed * 2.1, z * 0.0016 - cfg.seed, 3);
 
-        // Carve irregular glacial cols & sharp asymmetric jagged alpine summits (zero bulbous cones!).
-        const massifMask = M.smoothstep(0.18, 0.80, rNotch);
-        const serrated = Math.pow(M.clamp(rMain * 0.52 + rSpur * 0.48, 0, 1.65), 1.38);
-        const jaggedTeeth = Math.pow(M.clamp(rCrag, 0, 1.3), 1.45) * 0.52;
-        const rawPeak = cfg.baseH * 0.16 + (serrated * (0.58 + massifMask * 0.66) + jaggedTeeth) * cfg.peakAmp;
-        const h = -28 + profile * rawPeak * sunsetPass;
+        // Dramatic stepped mountain massifs & cols: soaring arête peaks flanked by broad glaciated saddles (zero flat domes or sharp cones!).
+        const massifCluster = 0.28 + 0.88 * M.smoothstep(0.18, 0.82, rBroad);
+        const alpineRidge = Math.pow(M.clamp(rMain * 0.62 + rSpur * 0.42, 0, 1.55), 1.24);
+        const rawPeak = cfg.baseH * 0.26 + alpineRidge * massifCluster * cfg.peakAmp;
+        const h = -28 + profile * rawPeak * corridorMod;
         return { x, y: h, z };
       }
 
@@ -792,7 +837,7 @@
           let n = M.vec3Norm(M.vec3Cross(tRad, tAng));
           if (n[1] < 0) n = [-n[0], -n[1], -n[2]];
           const avgY = (pL.y + pR.y + pD.y + pU.y) * 0.25;
-          const conv = M.clamp(0.5 + (p.y - avgY) * 0.030 + (Math.abs(j - rows * 0.45) < 1.3 ? 0.14 : 0), 0.12, 0.98);
+          const conv = M.clamp(0.5 + (p.y - avgY) * 0.032 + (Math.abs(j - rows * 0.42) < 1.3 ? 0.14 : 0), 0.12, 0.98);
           nRow.push(n);
           cRow.push(conv);
         }
@@ -831,15 +876,18 @@
 
   function createMeshBuilder() {
     const data = [];
+    function pushTriN(a, na, b, nb, c, nc, col) {
+      data.push(
+        a[0], a[1], a[2], na[0], na[1], na[2], col[0], col[1], col[2],
+        b[0], b[1], b[2], nb[0], nb[1], nb[2], col[0], col[1], col[2],
+        c[0], c[1], c[2], nc[0], nc[1], nc[2], col[0], col[1], col[2]
+      );
+    }
     function pushTri(a, b, c, col) {
       const ab = M.vec3Sub(b, a);
       const ac = M.vec3Sub(c, a);
       const n = M.vec3Norm(M.vec3Cross(ab, ac));
-      data.push(
-        a[0], a[1], a[2], n[0], n[1], n[2], col[0], col[1], col[2],
-        b[0], b[1], b[2], n[0], n[1], n[2], col[0], col[1], col[2],
-        c[0], c[1], c[2], n[0], n[1], n[2], col[0], col[1], col[2]
-      );
+      pushTriN(a, n, b, n, c, n, col);
     }
     function pushQuad(a, b, c, d, col) {
       pushTri(a, b, c, col);
@@ -863,20 +911,105 @@
       pushQuad(p101, p100, p110, p111, col);
       pushQuad(p000, p001, p011, p010, col);
     }
+    // Tapered vertical polygonal prism (for architectural ATC tower shaft, sloped glass cab, masts, tanks).
+    function pushFrustum(baseCenter, right, up, forward, rx0, rz0, y0, rx1, rz1, y1, segs, col, topCol, smooth) {
+      const N = segs || 8;
+      const r0 = [], r1 = [], n0 = [];
+      for (let i = 0; i < N; i++) {
+        const ang = (i / N) * Math.PI * 2 + Math.PI / N;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        r0.push([
+          baseCenter[0] + right[0] * ca * rx0 + forward[0] * sa * rz0 + up[0] * y0,
+          baseCenter[1] + right[1] * ca * rx0 + forward[1] * sa * rz0 + up[1] * y0,
+          baseCenter[2] + right[2] * ca * rx0 + forward[2] * sa * rz0 + up[2] * y0,
+        ]);
+        r1.push([
+          baseCenter[0] + right[0] * ca * rx1 + forward[0] * sa * rz1 + up[0] * y1,
+          baseCenter[1] + right[1] * ca * rx1 + forward[1] * sa * rz1 + up[1] * y1,
+          baseCenter[2] + right[2] * ca * rx1 + forward[2] * sa * rz1 + up[2] * y1,
+        ]);
+        const slope = (rx0 - rx1) / Math.max(y1 - y0, 0.1);
+        n0.push(M.vec3Norm([
+          right[0] * ca + forward[0] * sa + up[0] * slope,
+          right[1] * ca + forward[1] * sa + up[1] * slope,
+          right[2] * ca + forward[2] * sa + up[2] * slope,
+        ]));
+      }
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N;
+        if (smooth) {
+          pushTriN(r0[i], n0[i], r0[j], n0[j], r1[j], n0[j], col);
+          pushTriN(r0[i], n0[i], r1[j], n0[j], r1[i], n0[i], col);
+        } else {
+          pushQuad(r0[i], r0[j], r1[j], r1[i], col);
+        }
+      }
+      if (topCol) {
+        const topC = [
+          baseCenter[0] + up[0] * y1,
+          baseCenter[1] + up[1] * y1,
+          baseCenter[2] + up[2] * y1,
+        ];
+        for (let i = 0; i < N; i++) {
+          const j = (i + 1) % N;
+          pushTri(topC, r1[i], r1[j], topCol);
+        }
+      }
+    }
+    // Horizontal cylinder along forward axis (for aviation fuel storage tanks, windsock cones).
+    function pushHorizCyl(center, right, up, forward, r0, r1, len, segs, col) {
+      const N = segs || 12;
+      const p0 = [], p1 = [], ns = [];
+      const hL = len * 0.5;
+      for (let i = 0; i < N; i++) {
+        const ang = (i / N) * Math.PI * 2;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const nr = M.vec3Norm([
+          right[0] * ca + up[0] * sa,
+          right[1] * ca + up[1] * sa,
+          right[2] * ca + up[2] * sa,
+        ]);
+        ns.push(nr);
+        p0.push([
+          center[0] - forward[0] * hL + nr[0] * r0,
+          center[1] - forward[1] * hL + nr[1] * r0,
+          center[2] - forward[2] * hL + nr[2] * r0,
+        ]);
+        p1.push([
+          center[0] + forward[0] * hL + nr[0] * r1,
+          center[1] + forward[1] * hL + nr[1] * r1,
+          center[2] + forward[2] * hL + nr[2] * r1,
+        ]);
+      }
+      const c0 = M.vec3Sub(center, M.vec3Scale(forward, hL));
+      const c1 = M.vec3Add(center, M.vec3Scale(forward, hL));
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N;
+        pushTriN(p0[i], ns[i], p1[i], ns[i], p1[j], ns[j], col);
+        pushTriN(p0[i], ns[i], p1[j], ns[j], p0[j], ns[j], col);
+        if (r0 > 0.05) pushTri(c0, p0[j], p0[i], col);
+        if (r1 > 0.05) pushTri(c1, p1[i], p1[j], col);
+      }
+    }
     return {
       pushTri,
+      pushTriN,
       pushQuad,
       pushBox,
+      pushFrustum,
+      pushHorizCyl,
       build: function () {
         return { vertices: new Float32Array(data), vertexCount: data.length / 9 };
       },
     };
   }
 
-  // RWY 07 asphalt deck, markings, weathered hangars, control tower, stanchion lamps, and light halo positions.
+  // Architectural RWY 07 Airbase: asphalt deck + blast-pad chevrons + seawall + approach-light trestle pier +
+  // tapered glass ATC control tower + trussed gabled hangars (one bay open!) + fuel tanks + windsock + baffled PAPI housings.
   function buildRunwayComplex() {
     const r = CFG.RUNWAY;
     const solid = createMeshBuilder();
+    const glass = createMeshBuilder();
     const tarmac = createMeshBuilder();
     const emissive = createMeshBuilder();
     const up = [0, 1, 0];
@@ -893,16 +1026,24 @@
     const halfL = r.length * 0.5;
     const halfW = r.width * 0.5;
 
-    // Graded gravel embankment, concrete shoulder, dark asphalt deck, apron taxiway (shaded by procedural asphalt shader).
-    addStrip(-halfL - 22, halfL + 22, -halfW - 12, halfW + 12, 0.08, [0.28, 0.29, 0.28], tarmac);
-    addStrip(-halfL - 10, halfL + 10, -halfW - 5.5, halfW + 5.5, 0.15, [0.34, 0.35, 0.36], tarmac);
-    addStrip(-halfL, halfL, -halfW, halfW, 0.24, [0.16, 0.17, 0.19], tarmac);
-    addStrip(-115, 145, halfW, halfW + 48, 0.22, [0.25, 0.26, 0.29], tarmac);
+    // Graded gravel embankment, concrete runway shoulders, weathered asphalt deck, taxiway connector & hangar apron.
+    addStrip(-halfL - 28, halfL + 28, -halfW - 14, halfW + 14, 0.06, [0.27, 0.28, 0.27], tarmac);
+    addStrip(-halfL - 14, halfL + 14, -halfW - 6.0, halfW + 6.0, 0.14, [0.35, 0.36, 0.37], tarmac);
+    addStrip(-halfL, halfL, -halfW, halfW, 0.24, [0.165, 0.172, 0.192], tarmac);
+    // Apron concrete ramp + dual angled taxiways joining RWY 07.
+    addStrip(-115, 165, halfW, halfW + 58, 0.21, [0.29, 0.30, 0.33], tarmac);
+    addStrip(-132, -88, halfW - 2, halfW + 20, 0.22, [0.23, 0.24, 0.27], tarmac);
+    addStrip(118, 162, halfW - 2, halfW + 20, 0.22, [0.23, 0.24, 0.27], tarmac);
 
-    const white = [0.89, 0.90, 0.92];
-    const yellow = [0.92, 0.74, 0.24];
+    const white = [0.88, 0.89, 0.91];
+    const yellow = [0.92, 0.72, 0.20];
+    // Edge stripes & blast-pad yellow chevrons before threshold.
     addStrip(-halfL + 4, halfL - 4, -halfW + 1.2, -halfW + 2.2, 0.30, white, tarmac);
     addStrip(-halfL + 4, halfL - 4, halfW - 2.2, halfW - 1.2, 0.30, white, tarmac);
+    for (let k = 0; k < 2; k++) {
+      const ca = -halfL - 18 + k * 9;
+      addStrip(ca, ca + 2.2, -halfW + 4, halfW - 4, 0.26, yellow, tarmac);
+    }
 
     // Threshold piano keys at both ends.
     for (let i = -3; i <= 3; i++) {
@@ -912,10 +1053,15 @@
       addStrip(halfL - 32, halfL - 8, c - 1.3, c + 1.3, 0.32, white, tarmac);
     }
 
-    // Touchdown aiming point blocks & darkened rubber tire skid zone.
-    addStrip(-halfL + 70, -halfL + 165, -9.8, 9.8, 0.27, [0.10, 0.105, 0.12], tarmac);
+    // Touchdown rubber skid zone & aiming point markers.
+    addStrip(-halfL + 64, -halfL + 178, -10.2, 10.2, 0.27, [0.095, 0.10, 0.115], tarmac);
     addStrip(-halfL + 78, -halfL + 112, -10.5, -5.8, 0.32, white, tarmac);
     addStrip(-halfL + 78, -halfL + 112, 5.8, 10.5, 0.32, white, tarmac);
+    // Secondary touchdown zone bars.
+    for (const off of [136, 166]) {
+      addStrip(-halfL + off, -halfL + off + 16, -9.2, -7.2, 0.31, white, tarmac);
+      addStrip(-halfL + off, -halfL + off + 16, 7.2, 9.2, 0.31, white, tarmac);
+    }
 
     // Painted "07" digits near threshold.
     const numA = -halfL + 44;
@@ -926,209 +1072,473 @@
     addStrip(numA + 12.9, numA + 15, 1.8, 8.9, 0.32, white, tarmac);
     addStrip(numA, numA + 15, 7.0, 8.9, 0.32, white, tarmac);
 
-    // Dashed centerline.
+    // Dashed centerline & apron yellow taxiway centerlines.
     for (let a = -halfL + 68; a < halfL - 48; a += 30) {
       addStrip(a, a + 15, -0.7, 0.7, 0.31, white, tarmac);
     }
+    addStrip(-112, 142, halfW + 14.5, halfW + 15.8, 0.28, yellow, tarmac);
+    addStrip(-112, -108, halfW - 1, halfW + 15.8, 0.28, yellow, tarmac);
+    addStrip(138, 142, halfW - 1, halfW + 15.8, 0.28, yellow, tarmac);
+    addStrip(-48, -44, halfW + 15, halfW + 30, 0.28, yellow, tarmac);
+    addStrip(98, 102, halfW + 15, halfW + 30, 0.28, yellow, tarmac);
 
-    // Yellow apron lead-in line.
-    addStrip(-10, 45, halfW - 1, halfW + 32, 0.28, yellow, tarmac);
-
-    // Control Tower on South-East apron (grounded concrete plinth, shaft, dark reflective cab, snow-dusted roof).
-    const towerBase = runwayLocalToWorld(35, halfW + 34, 0.2);
-    solid.pushBox([towerBase[0], towerBase[1] + 0.8, towerBase[2]], r.right, up, r.dir, 6.2, 0.8, 6.2, [0.25, 0.27, 0.31]);
-    solid.pushBox([towerBase[0], towerBase[1] + 9.4, towerBase[2]], r.right, up, r.dir, 4.6, 8.6, 4.6, [0.54, 0.57, 0.62], [0.36, 0.40, 0.46]);
-    solid.pushBox([towerBase[0], towerBase[1] + 18.2, towerBase[2]], r.right, up, r.dir, 6.1, 0.85, 6.1, [0.28, 0.32, 0.38]);
-    solid.pushBox([towerBase[0], towerBase[1] + 20.7, towerBase[2]], r.right, up, r.dir, 6.4, 2.0, 6.4, [0.12, 0.22, 0.32], [0.20, 0.26, 0.34]);
-    emissive.pushBox([towerBase[0], towerBase[1] + 20.1, towerBase[2]], r.right, up, r.dir, 6.52, 0.26, 6.52, [0.98, 0.74, 0.38]);
-    solid.pushBox([towerBase[0], towerBase[1] + 23.4, towerBase[2]], r.right, up, r.dir, 7.6, 0.65, 7.6, [0.22, 0.26, 0.32], [0.78, 0.82, 0.88]);
-    emissive.pushBox([towerBase[0], towerBase[1] + 25.4, towerBase[2]], r.right, up, r.dir, 0.34, 0.55, 0.34, [1.0, 0.24, 0.16]);
-
-    // Twin alpine hangars beside apron (concrete plinth, steel walls, snow-dusted pitched roof, recessed doors).
-    const hangarOffsets = [-46, 98];
-    for (let i = 0; i < hangarOffsets.length; i++) {
-      const hPos = runwayLocalToWorld(hangarOffsets[i], halfW + 40, 0.2);
-      solid.pushBox([hPos[0], hPos[1] + 0.9, hPos[2]], r.right, up, r.dir, 14.2, 0.9, 19.8, [0.26, 0.28, 0.32]);
-      solid.pushBox([hPos[0], hPos[1] + 5.6, hPos[2]], r.right, up, r.dir, 13.4, 4.7, 19.0, [0.48, 0.52, 0.58], [0.22, 0.26, 0.32]);
-      solid.pushBox([hPos[0], hPos[1] + 10.9, hPos[2]], r.right, up, r.dir, 14.3, 0.7, 19.9, [0.18, 0.22, 0.28], [0.76, 0.80, 0.86]);
-      solid.pushBox([hPos[0], hPos[1] + 12.0, hPos[2]], r.right, up, r.dir, 9.0, 0.6, 18.8, [0.22, 0.26, 0.34], [0.80, 0.84, 0.90]);
-      solid.pushBox([hPos[0] - r.right[0] * 13.5, hPos[1] + 3.5, hPos[2] - r.right[2] * 13.5], r.right, up, r.dir, 0.20, 3.1, 12.2, [0.15, 0.18, 0.24]);
-      emissive.pushBox([hPos[0] - r.right[0] * 13.7, hPos[1] + 6.7, hPos[2] - r.right[2] * 13.7], r.right, up, r.dir, 0.16, 0.34, 11.6, [0.98, 0.74, 0.36]);
+    // Engineered Concrete Coastal Seawall & Embankment Retaining Buttresses on Western Approach Headland!
+    const seawallCol = [0.36, 0.38, 0.41];
+    const seawallDark = [0.24, 0.26, 0.30];
+    // Western threshold retaining seawall with buttress piers stepping into the fjord bay.
+    const swCenter = runwayLocalToWorld(-halfL - 26, 0, -5.8);
+    solid.pushBox(swCenter, r.right, up, r.dir, halfW + 18, 5.9, 3.2, seawallCol, [0.42, 0.43, 0.44]);
+    for (let c = -halfW - 14; c <= halfW + 14; c += 11) {
+      const butt = runwayLocalToWorld(-halfL - 29.8, c, -6.5);
+      solid.pushBox(butt, r.right, up, r.dir, 1.3, 6.2, 1.8, seawallDark, seawallCol);
     }
 
-    // Collect world light positions for additive radial optical halos in renderer.
-    const lightHalos = [];
+    // ---- 1. Architectural Tapered Alpine ATC Control Tower (octagonal shaft, angled glass cab, radar dome, catwalk!) ----
+    const towerBase = runwayLocalToWorld(32, halfW + 36, 0.2);
+    const concLight = [0.60, 0.62, 0.65];
+    const concMid   = [0.46, 0.49, 0.54];
+    const steelDark = [0.19, 0.22, 0.27];
+    const trimAmber = [0.84, 0.36, 0.14];
+    const roofSnow  = [0.82, 0.85, 0.90];
+    const cabGlass  = [0.06, 0.14, 0.22];
 
-    // Grounded runway edge lamp stanchions + compact crisp bulbs + halo anchors.
+    // Heavy stepped concrete base podium & operations base building.
+    solid.pushBox([towerBase[0], towerBase[1] + 2.2, towerBase[2]], r.right, up, r.dir, 9.2, 2.2, 9.6, concMid, [0.34, 0.36, 0.40]);
+    solid.pushBox([towerBase[0] - r.right[0] * 9.3, towerBase[1] + 2.4, towerBase[2] - r.right[2] * 9.3], r.right, up, r.dir, 0.25, 1.1, 6.8, steelDark);
+    glass.pushBox([towerBase[0] - r.right[0] * 9.45, towerBase[1] + 2.4, towerBase[2] - r.right[2] * 9.45], r.right, up, r.dir, 0.12, 0.82, 6.2, cabGlass);
+    // Tapered 8-sided concrete tower shaft with 4 exterior structural steel ribs.
+    solid.pushFrustum(towerBase, r.right, up, r.dir, 5.2, 5.2, 4.2, 3.8, 3.8, 17.8, 8, concLight, concMid, false);
+    for (let k = 0; k < 4; k++) {
+      const ang = k * Math.PI * 0.5 + Math.PI * 0.25;
+      const dx = Math.cos(ang) * 4.35, dz = Math.sin(ang) * 4.35;
+      const ribC = [
+        towerBase[0] + r.right[0] * dx + r.dir[0] * dz,
+        towerBase[1] + 11.0,
+        towerBase[2] + r.right[2] * dx + r.dir[2] * dz,
+      ];
+      solid.pushBox(ribC, r.right, up, r.dir, 0.55, 6.8, 0.55, steelDark);
+    }
+    // Mechanical collar + cantilevered octagonal observation gallery deck + safety rail stanchions.
+    solid.pushFrustum(towerBase, r.right, up, r.dir, 4.0, 4.0, 17.6, 7.1, 7.1, 19.6, 8, steelDark, concMid, false);
+    solid.pushFrustum(towerBase, r.right, up, r.dir, 7.3, 7.3, 19.6, 7.3, 7.3, 20.1, 8, concMid, concLight, false);
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const px = towerBase[0] + (r.right[0] * Math.cos(ang) + r.dir[0] * Math.sin(ang)) * 7.0;
+      const pz = towerBase[2] + (r.right[2] * Math.cos(ang) + r.dir[2] * Math.sin(ang)) * 7.0;
+      solid.pushBox([px, towerBase[1] + 20.85, pz], r.right, up, r.dir, 0.14, 0.75, 0.14, steelDark);
+    }
+    // Outward-sloped authentic ATC glass cab (tilts outward 16 deg to reject sky glare!) + warm lit interior core + mullions.
+    glass.pushFrustum(towerBase, r.right, up, r.dir, 5.4, 5.4, 20.1, 6.65, 6.65, 23.4, 8, cabGlass, steelDark, false);
+    emissive.pushFrustum(towerBase, r.right, up, r.dir, 4.4, 4.4, 20.5, 4.8, 4.8, 22.4, 8, [0.96, 0.72, 0.36], null, false);
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const mx = towerBase[0] + (r.right[0] * Math.cos(ang) + r.dir[0] * Math.sin(ang)) * 6.08;
+      const mz = towerBase[2] + (r.right[2] * Math.cos(ang) + r.dir[2] * Math.sin(ang)) * 6.08;
+      solid.pushBox([mx, towerBase[1] + 21.75, mz], r.right, up, r.dir, 0.22, 1.72, 0.22, steelDark);
+    }
+    // Overhanging snow-dusted alpine tower roof + geodesic white radar radome + comms antenna masts + red beacon.
+    solid.pushFrustum(towerBase, r.right, up, r.dir, 7.6, 7.6, 23.4, 6.2, 6.2, 24.4, 8, steelDark, roofSnow, false);
+    solid.pushFrustum(towerBase, r.right, up, r.dir, 1.6, 1.6, 24.4, 2.35, 2.35, 25.8, 10, [0.88, 0.90, 0.93], null, true);
+    solid.pushFrustum(towerBase, r.right, up, r.dir, 2.35, 2.35, 25.8, 1.35, 1.35, 27.1, 10, [0.90, 0.92, 0.95], [0.92, 0.94, 0.96], true);
+    // Dual roof communications antenna masts & red obstruction beacon.
+    const antPos = [towerBase[0] + r.dir[0] * 3.8, towerBase[1] + 26.8, towerBase[2] + r.dir[2] * 3.8];
+    solid.pushBox(antPos, r.right, up, r.dir, 0.14, 2.5, 0.14, steelDark);
+    emissive.pushBox([antPos[0], towerBase[1] + 29.4, antPos[2]], r.right, up, r.dir, 0.26, 0.28, 0.26, [1.0, 0.20, 0.12]);
+
+    // ---- 2. Architectural Twin Alpine Hangars (pitched gable truss roof, structural pilasters, recessed/open bays, side office) ----
+    const hangarSpecs = [
+      { along: -48, openBay: true },
+      { along: 102, openBay: false },
+    ];
+    for (let i = 0; i < hangarSpecs.length; i++) {
+      const hs = hangarSpecs[i];
+      const hPos = runwayLocalToWorld(hs.along, halfW + 44, 0.2);
+      const hw = 14.0; // across (right) half-width
+      const hl = 20.5; // along (dir) half-length
+      const wallH = 9.4;
+      const ridgeH = 14.2;
+
+      // Concrete foundation curb & main structural steel cladding walls.
+      solid.pushBox([hPos[0], hPos[1] + 0.75, hPos[2]], r.right, up, r.dir, hw + 0.7, 0.75, hl + 0.7, concMid);
+      solid.pushBox([hPos[0], hPos[1] + 0.75 + wallH * 0.5, hPos[2]], r.right, up, r.dir, hw, wallH * 0.5, hl, [0.46, 0.50, 0.56], steelDark);
+
+      // Exterior vertical structural I-beam pilasters along front/back & side walls (breaks flat box look!).
+      for (let pz = -hl + 2; pz <= hl - 2; pz += 6.5) {
+        const pR = [hPos[0] + r.right[0] * (hw + 0.35) + r.dir[0] * pz, hPos[1] + 5.2, hPos[2] + r.right[2] * (hw + 0.35) + r.dir[2] * pz];
+        solid.pushBox(pR, r.right, up, r.dir, 0.35, 4.6, 0.38, steelDark);
+      }
+      // Aviation orange safety fascia stripe along eaves.
+      solid.pushBox([hPos[0], hPos[1] + wallH + 0.45, hPos[2]], r.right, up, r.dir, hw + 0.45, 0.42, hl + 0.45, trimAmber);
+
+      // True pitched gable roof (triangular end gables + overhanging snow-laden sloped roof planes + ridge ventilator!).
+      function hPt(sx, sy, sz) {
+        return [
+          hPos[0] + r.right[0] * sx + r.dir[0] * sz,
+          hPos[1] + sy,
+          hPos[2] + r.right[2] * sx + r.dir[2] * sz,
+        ];
+      }
+      const eaveW = hw + 1.65;
+      const eaveL = hl + 1.35;
+      const eaveY = wallH + 0.75;
+      // Front & rear gable triangular walls.
+      solid.pushTri(hPt(-hw, eaveY, -hl), hPt(hw, eaveY, -hl), hPt(0, ridgeH, -hl), [0.38, 0.42, 0.48]);
+      solid.pushTri(hPt(hw, eaveY, hl), hPt(-hw, eaveY, hl), hPt(0, ridgeH, hl), [0.38, 0.42, 0.48]);
+      // Sloped snow-dusted corrugated roof panels (left & right slopes + underside soffit).
+      solid.pushQuad(hPt(-eaveW, eaveY - 0.3, -eaveL), hPt(-eaveW, eaveY - 0.3, eaveL), hPt(0, ridgeH + 0.45, eaveL), hPt(0, ridgeH + 0.45, -eaveL), roofSnow);
+      solid.pushQuad(hPt(0, ridgeH + 0.45, -eaveL), hPt(0, ridgeH + 0.45, eaveL), hPt(eaveW, eaveY - 0.3, eaveL), hPt(eaveW, eaveY - 0.3, -eaveL), roofSnow);
+      // Dark metallic eaves trim & rooftop ridge ventilator monitor.
+      solid.pushBox([hPos[0], hPos[1] + ridgeH + 0.85, hPos[2]], r.right, up, r.dir, 1.35, 0.65, hl * 0.72, steelDark, roofSnow);
+
+      // Runway-facing multi-panel recessed sliding hangar doors (Hangar 1 open revealing deep shadowed interior + warm bay lights!).
+      const doorX = -(hw + 0.16);
+      const doorTop = 7.4;
+      // Recessed dark hangar interior frame.
+      solid.pushBox([hPos[0] + r.right[0] * doorX, hPos[1] + doorTop * 0.5 + 0.5, hPos[2] + r.right[2] * doorX], r.right, up, r.dir, 0.22, doorTop * 0.5, 13.8, [0.08, 0.10, 0.13]);
+      if (hs.openBay) {
+        // Partially open sliding panels stacked on sides + warm illuminated hangar ceiling glow inside bay!
+        for (const s of [-1, 1]) {
+          solid.pushBox([hPos[0] + r.right[0] * (doorX - 0.25) + r.dir[0] * (s * 10.6), hPos[1] + 4.0, hPos[2] + r.right[2] * (doorX - 0.25) + r.dir[2] * (s * 10.6)], r.right, up, r.dir, 0.22, 3.4, 3.4, [0.24, 0.28, 0.34]);
+        }
+        emissive.pushBox([hPos[0] + r.right[0] * (doorX - 0.08), hPos[1] + 7.2, hPos[2] + r.right[2] * (doorX - 0.08)], r.right, up, r.dir, 0.15, 0.36, 7.6, [1.0, 0.76, 0.38]);
+      } else {
+        // 4 segmented sliding steel door leaves with vertical seam mullions + clerestory window strip above.
+        for (let d = 0; d < 4; d++) {
+          const dz = -9.9 + d * 6.6;
+          solid.pushBox([hPos[0] + r.right[0] * (doorX - 0.24) + r.dir[0] * dz, hPos[1] + 4.0, hPos[2] + r.right[2] * (doorX - 0.24) + r.dir[2] * dz], r.right, up, r.dir, 0.20, 3.35, 3.05, [0.26, 0.30, 0.37]);
+        }
+        emissive.pushBox([hPos[0] + r.right[0] * (doorX - 0.20), hPos[1] + 8.15, hPos[2] + r.right[2] * (doorX - 0.20)], r.right, up, r.dir, 0.14, 0.28, 12.6, [0.96, 0.76, 0.42]);
+      }
+      // Side operations wing annex on south end of hangar 1.
+      if (i === 0) {
+        const annex = [hPos[0] - r.dir[0] * (hl + 5.2), hPos[1] + 2.8, hPos[2] - r.dir[2] * (hl + 5.2)];
+        solid.pushBox(annex, r.right, up, r.dir, 8.6, 2.8, 5.2, concLight, roofSnow);
+        glass.pushBox([annex[0] - r.right[0] * 8.68, annex[1] + 0.5, annex[2] - r.right[2] * 8.68], r.right, up, r.dir, 0.12, 0.95, 3.6, cabGlass);
+      }
+    }
+
+    // ---- 3. Aviation Fuel Farm (twin cylindrical white tanks on concrete saddles) & Red/White Windsock ----
+    for (let t = 0; t < 2; t++) {
+      const fPos = runwayLocalToWorld(152, halfW + 30 + t * 9.5, 2.4);
+      solid.pushBox([fPos[0] - r.dir[0] * 4.5, fPos[1] - 1.4, fPos[2] - r.dir[2] * 4.5], r.right, up, r.dir, 2.4, 1.0, 0.7, concMid);
+      solid.pushBox([fPos[0] + r.dir[0] * 4.5, fPos[1] - 1.4, fPos[2] + r.dir[2] * 4.5], r.right, up, r.dir, 2.4, 1.0, 0.7, concMid);
+      solid.pushHorizCyl(fPos, r.right, up, r.dir, 2.1, 2.1, 13.5, 12, [0.86, 0.88, 0.90]);
+      solid.pushHorizCyl(fPos, r.right, up, r.dir, 2.16, 2.16, 1.2, 12, trimAmber);
+    }
+    // Windsock mast near touchdown zone (left of runway, clear of wings).
+    const wsBase = runwayLocalToWorld(-halfL + 122, -halfW - 16.5, 0.2);
+    solid.pushBox([wsBase[0], wsBase[1] + 3.8, wsBase[2]], r.right, up, r.dir, 0.14, 3.8, 0.14, [0.76, 0.78, 0.82]);
+    for (let s = 0; s < 5; s++) {
+      const segCol = (s & 1) === 0 ? [0.94, 0.30, 0.10] : [0.94, 0.94, 0.96];
+      const sockC = [wsBase[0] + r.dir[0] * (0.6 + s * 0.72), wsBase[1] + 7.3 - s * 0.08, wsBase[2] + r.dir[2] * (0.6 + s * 0.72)];
+      solid.pushHorizCyl(sockC, r.right, up, r.dir, 0.44 - s * 0.05, 0.39 - s * 0.05, 0.74, 8, segCol);
+    }
+
+    // ---- 4. Approach-Light Concrete & Steel Trestle Pier Extending Over Western Fjord Bay! ----
+    const lightHalos = [];
+    for (let k = 1; k <= 6; k++) {
+      const a = -halfL - 26 - k * 24;
+      const barY = -k * 0.12 + 0.15;
+      const p = runwayLocalToWorld(a, 0, barY);
+      const crossHalfW = k === 3 ? 6.8 : 3.2;
+      // Twin vertical concrete/steel pier pilings plunging cleanly into the water below + horizontal light crossbar.
+      const deckH = r.elevation + barY + 2.0;
+      for (const s of [-1, 1]) {
+        const pile = runwayLocalToWorld(a, s * Math.min(crossHalfW * 0.72, 3.6), barY - deckH * 0.5);
+        solid.pushBox(pile, r.right, up, r.dir, 0.38, deckH * 0.5, 0.38, steelDark);
+      }
+      solid.pushBox([p[0], p[1] - 0.35, p[2]], r.right, up, r.dir, crossHalfW + 0.6, 0.24, 0.42, [0.34, 0.36, 0.40]);
+      // Individual compact crisp approach lamps along crossbar (no giant smeared blobs!).
+      const lampCount = k === 3 ? 5 : 3;
+      for (let li = 0; li < lampCount; li++) {
+        const frac = lampCount === 1 ? 0 : (li / (lampCount - 1)) * 2 - 1;
+        const lp = runwayLocalToWorld(a, frac * crossHalfW * 0.85, barY + 0.18);
+        emissive.pushBox(lp, r.right, up, r.dir, 0.24, 0.18, 0.18, [1.0, 0.90, 0.66]);
+        lightHalos.push({ pos: lp, col: [1.0, 0.88, 0.62], size: 1.85 });
+      }
+    }
+
+    // Grounded runway edge lamp stanchions + compact crisp bulbs (restrained halos — never giant white orbs!).
     for (let a = -halfL + 12; a <= halfL - 12; a += 44) {
       const isEnd = a > halfL - 130;
-      const col = isEnd ? [1.0, 0.72, 0.24] : [1.0, 0.94, 0.78];
+      const col = isEnd ? [1.0, 0.70, 0.20] : [1.0, 0.92, 0.72];
       for (const side of [-1, 1]) {
         const c = side * (halfW + 1.8);
         const post = runwayLocalToWorld(a, c, 0.42);
-        const bulb = runwayLocalToWorld(a, c, 0.76);
-        solid.pushBox(post, r.right, up, r.dir, 0.14, 0.34, 0.14, [0.16, 0.18, 0.22]);
-        emissive.pushBox(bulb, r.right, up, r.dir, 0.18, 0.18, 0.18, col);
-        lightHalos.push({ pos: bulb, col, size: 2.6 });
+        const bulb = runwayLocalToWorld(a, c, 0.74);
+        solid.pushBox(post, r.right, up, r.dir, 0.14, 0.34, 0.14, [0.18, 0.20, 0.24]);
+        solid.pushBox(runwayLocalToWorld(a, c, 0.16), r.right, up, r.dir, 0.32, 0.08, 0.32, [0.85, 0.68, 0.18]);
+        emissive.pushBox(bulb, r.right, up, r.dir, 0.15, 0.15, 0.15, col);
+        lightHalos.push({ pos: bulb, col, size: 1.55 });
       }
+    }
+
+    // Distance-remaining marker boards along left runway edge (authentic aviation scale cue!).
+    for (let k = 1; k <= 3; k++) {
+      const a = -halfL + k * 135;
+      const sp = runwayLocalToWorld(a, -halfW - 5.2, 0.95);
+      solid.pushBox(sp, r.right, up, r.dir, 0.95, 0.72, 0.14, [0.09, 0.10, 0.12]);
+      solid.pushBox([sp[0], sp[1] - 0.72, sp[2]], r.right, up, r.dir, 0.10, 0.35, 0.10, steelDark);
     }
 
     // Compact green threshold lamps across RWY 07 entry.
     for (let c = -halfW + 4; c <= halfW - 4; c += 7.5) {
-      const post = runwayLocalToWorld(-halfL - 1.2, c, 0.35);
-      const bulb = runwayLocalToWorld(-halfL - 1.2, c, 0.62);
-      solid.pushBox(post, r.right, up, r.dir, 0.12, 0.26, 0.12, [0.16, 0.18, 0.22]);
-      emissive.pushBox(bulb, r.right, up, r.dir, 0.18, 0.16, 0.18, [0.24, 0.94, 0.52]);
-      lightHalos.push({ pos: bulb, col: [0.24, 1.0, 0.56], size: 2.4 });
-    }
-
-    // Approach lead-in light bars over western embankment.
-    for (let k = 1; k <= 5; k++) {
-      const a = -halfL - k * 26;
-      const p = runwayLocalToWorld(a, 0, -k * 0.4 + 0.35);
-      emissive.pushBox(p, r.right, up, r.dir, 1.05, 0.20, 0.22, [1.0, 0.88, 0.62]);
-      lightHalos.push({ pos: p, col: [1.0, 0.88, 0.60], size: 3.4 });
+      const post = runwayLocalToWorld(-halfL - 1.2, c, 0.34);
+      const bulb = runwayLocalToWorld(-halfL - 1.2, c, 0.60);
+      solid.pushBox(post, r.right, up, r.dir, 0.12, 0.26, 0.12, steelDark);
+      emissive.pushBox(bulb, r.right, up, r.dir, 0.16, 0.14, 0.16, [0.18, 0.92, 0.46]);
+      lightHalos.push({ pos: bulb, col: [0.20, 0.96, 0.50], size: 1.50 });
     }
 
     // Tower red beacon halo.
-    lightHalos.push({ pos: [towerBase[0], towerBase[1] + 25.4, towerBase[2]], col: [1.0, 0.22, 0.14], size: 4.0 });
+    lightHalos.push({ pos: [antPos[0], towerBase[1] + 29.4, antPos[2]], col: [1.0, 0.22, 0.14], size: 2.8 });
 
-    // PAPI 4-lamp housings (left of touchdown zone; dynamic Red/White lenses + halos in renderer).
+    // Baffled Matte-Black PAPI 4-Lamp Optical Housings on Twin Legs (tighter lateral spacing so ALL 4 units read clearly in approach & flare!).
     const papiPositions = [];
     for (let i = 0; i < 4; i++) {
-      const hp = runwayLocalToWorld(-halfL + 68, -halfW - 6.5 - i * 3.2, 0.48);
-      solid.pushBox(hp, r.right, up, r.dir, 0.72, 0.34, 0.72, [0.15, 0.17, 0.20]);
-      papiPositions.push(runwayLocalToWorld(-halfL + 68, -halfW - 6.5 - i * 3.2, 0.76));
+      const cOff = -halfW - 4.4 - i * 2.65;
+      const hp = runwayLocalToWorld(-halfL + 68, cOff, 0.72);
+      solid.pushBox(runwayLocalToWorld(-halfL + 68, cOff - 0.45, 0.34), r.right, up, r.dir, 0.08, 0.34, 0.08, steelDark);
+      solid.pushBox(runwayLocalToWorld(-halfL + 68, cOff + 0.45, 0.34), r.right, up, r.dir, 0.08, 0.34, 0.08, steelDark);
+      solid.pushBox(hp, r.right, up, r.dir, 0.78, 0.36, 0.66, [0.10, 0.11, 0.13], [0.84, 0.62, 0.16]);
+      // Recessed front optical lens position facing approaching aircraft (-dir side of housing).
+      papiPositions.push(runwayLocalToWorld(-halfL + 67.22, cOff, 0.72));
     }
 
     return {
       tarmacMesh: tarmac.build(),
       solidMesh: solid.build(),
+      glassMesh: glass.build(),
       emissiveMesh: emissive.build(),
       papiPositions,
       lightHalos,
     };
   }
 
-  // Deterministic procedural 512x512 RGBA foliage atlas (2x2 alpine tree species, zero cones!).
+  // Deterministic procedural 1024x512 RGBA botanical alpine foliage atlas (4x2 = 8 distinct non-conical tree & shrub species!).
   function buildFoliageAtlasCanvas() {
-    const size = 512;
-    const half = 256;
+    const W = 1024;
+    const H = 512;
+    const tile = 256;
     const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
+    canvas.width = W;
+    canvas.height = H;
     const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, size, size);
+    ctx.clearRect(0, 0, W, H);
 
-    let seed = 88421;
+    let seed = 918273;
     function rand() {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
     }
 
-    function drawTwigCluster(cx, cy, len, dirX, droopY, rgbDark, rgbLight, snowAmt) {
-      const steps = 6 + ((rand() * 4) | 0);
-      for (let s = 0; s < steps; s++) {
-        const t = s / (steps - 1);
-        const bx = cx + dirX * len * t + (rand() - 0.5) * 5;
-        const by = cy + droopY * t * t * len + (rand() - 0.5) * 4;
-        const spread = (1 - t * 0.45) * (9 + rand() * 8);
-        const needles = 5 + ((rand() * 4) | 0);
-        for (let k = 0; k < needles; k++) {
-          const ang = (rand() - 0.5) * 2.5 + (dirX > 0 ? 0.28 : Math.PI - 0.28);
-          const nl = spread * (0.55 + rand() * 0.65);
-          const nx = bx + Math.cos(ang) * nl;
-          const ny = by + Math.sin(ang) * nl + 3.0;
-          const shade = t * 0.55 + rand() * 0.45;
-          const r = Math.round(M.lerp(rgbDark[0], rgbLight[0], shade));
-          const g = Math.round(M.lerp(rgbDark[1], rgbLight[1], shade));
-          const b = Math.round(M.lerp(rgbDark[2], rgbLight[2], shade));
-          ctx.strokeStyle = `rgb(${r},${g},${b})`;
-          ctx.lineWidth = 2.0 + rand() * 2.2;
-          ctx.lineCap = 'round';
+    function drawFoliageCluster(cx, cy, rx, ry, angle, rgbDark, rgbMid, rgbLight, snowAmt, density) {
+      const tufts = density || 18;
+      for (let k = 0; k < tufts; k++) {
+        const a = rand() * Math.PI * 2;
+        const r = Math.pow(rand(), 0.62);
+        const lx = Math.cos(a) * rx * r;
+        const ly = Math.sin(a) * ry * r;
+        const ca = Math.cos(angle), sa = Math.sin(angle);
+        const px = cx + lx * ca - ly * sa;
+        const py = cy + lx * sa + ly * ca;
+        const shade = M.clamp(0.45 - (ly / Math.max(ry, 1)) * 0.42 + (rand() - 0.5) * 0.38, 0, 1);
+        const cA = shade < 0.5 ? rgbDark : rgbMid;
+        const cB = shade < 0.5 ? rgbMid : rgbLight;
+        const t = shade < 0.5 ? shade * 2 : (shade - 0.5) * 2;
+        const cr = Math.round(M.lerp(cA[0], cB[0], t));
+        const cg = Math.round(M.lerp(cA[1], cB[1], t));
+        const cb = Math.round(M.lerp(cA[2], cB[2], t));
+
+        // Irregular organic needle/leaf spray strokes (breaks flat circles & cone edges).
+        ctx.strokeStyle = `rgb(${cr},${cg},${cb})`;
+        ctx.lineWidth = 2.0 + rand() * 2.6;
+        ctx.lineCap = 'round';
+        const nl = 5.5 + rand() * 8.5;
+        const dirA = angle + (rand() - 0.5) * 2.4;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + Math.cos(dirA) * nl, py + Math.sin(dirA) * nl + 2.2);
+        ctx.stroke();
+
+        if (snowAmt > 0.04 && ly < -ry * 0.08 && rand() < snowAmt) {
+          const sr = 3.0 + rand() * 4.8;
+          ctx.fillStyle = rand() < 0.35 ? 'rgb(198,210,228)' : 'rgb(232,237,245)';
           ctx.beginPath();
-          ctx.moveTo(bx, by);
-          ctx.lineTo(nx, ny);
-          ctx.stroke();
-        }
-        if (snowAmt > 0.05 && rand() < snowAmt) {
-          const sr = 3.5 + rand() * 5.0 * (1 - t * 0.35);
-          ctx.fillStyle = rand() < 0.35 ? 'rgb(206,216,232)' : 'rgb(234,238,244)';
-          ctx.beginPath();
-          ctx.ellipse(bx, by - 3.2, sr * 1.35, sr * 0.66, dirX * 0.22, 0, Math.PI * 2);
+          ctx.ellipse(px, py - 2.4, sr * 1.4, sr * 0.62, angle * 0.4, 0, Math.PI * 2);
           ctx.fill();
         }
       }
     }
 
-    function paintTreeTile(ox, oy, spec) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(ox, oy, half, half);
-      ctx.clip();
-
-      const cx = ox + half * 0.5;
-      const baseY = oy + half - 6;
-      const topY = oy + 14 + rand() * 14;
-      const trunkH = baseY - topY;
-
-      const bend = (rand() - 0.5) * 14;
-      ctx.strokeStyle = spec.bark;
-      ctx.lineWidth = spec.trunkW;
+    function drawBoughLimb(x0, y0, x1, y1, width, barkCol, rgbDark, rgbMid, rgbLight, snowAmt, clumps) {
+      ctx.strokeStyle = barkCol;
+      ctx.lineWidth = width;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(cx, baseY);
-      ctx.quadraticCurveTo(cx + bend, oy + half * 0.55, cx + bend * 0.4, topY + 26);
+      ctx.moveTo(x0, y0);
+      const mx = (x0 + x1) * 0.5 + (rand() - 0.5) * 10;
+      const my = (y0 + y1) * 0.5 + 6 + rand() * 8;
+      ctx.quadraticCurveTo(mx, my, x1, y1);
       ctx.stroke();
 
-      const tiers = spec.tiers;
-      for (let i = 0; i < tiers; i++) {
-        const u = i / (tiers - 1);
-        if (u < spec.bareTrunkRatio) continue;
-        // Skip occasional mid-height whorls to create natural wind-carved sky gaps (breaks symmetrical Christmas-tree shape!).
-        if (u > 0.25 && u < 0.82 && rand() < spec.gapChance) continue;
-        const ty = baseY - u * trunkH * 0.90 - 8 + (rand() - 0.5) * 10;
-        const tx = cx + bend * (1 - Math.abs(u - 0.5) * 2) * 0.75;
-        const env = Math.pow(1 - u * 0.86, spec.taperPow) * (0.58 + 0.52 * Math.sin(u * Math.PI * 0.92 + 0.35));
-        const asymL = 0.42 + rand() * 0.95;
-        const asymR = 0.42 + rand() * 0.95;
-        const bLen = spec.maxW * env;
-
-        drawTwigCluster(tx - 2, ty, bLen * asymL, -1, spec.droop + rand() * 0.28, spec.dark, spec.light, spec.snow * (0.45 + u * 0.55));
-        drawTwigCluster(tx + 2, ty + (rand() - 0.5) * 10, bLen * asymR, 1, spec.droop + rand() * 0.28, spec.dark, spec.light, spec.snow * (0.45 + u * 0.55));
-        drawTwigCluster(tx, ty + 3, bLen * 0.46 * (0.5 + rand() * 0.7), rand() < 0.5 ? -0.5 : 0.5, 0.35, spec.dark, spec.mid, spec.snow * 0.65);
+      const steps = clumps || 4;
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const bx = (1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * mx + t * t * x1;
+        const by = (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * my + t * t * y1;
+        const radX = (14 + rand() * 14) * (1.15 - t * 0.35);
+        const radY = (9 + rand() * 9) * (1.1 - t * 0.25);
+        drawFoliageCluster(bx, by, radX, radY, (x1 > x0 ? 0.22 : -0.22) + (rand() - 0.5) * 0.3, rgbDark, rgbMid, rgbLight, snowAmt, 16);
       }
+    }
 
-      drawTwigCluster(cx + bend * 0.5, topY + 20, 18 + rand() * 10, -0.45, -0.25, spec.mid, spec.light, spec.snow * 0.85);
-      drawTwigCluster(cx + bend * 0.5, topY + 22, 16 + rand() * 10,  0.45, -0.25, spec.mid, spec.light, spec.snow * 0.85);
+    function paintTile(col, row, drawFn) {
+      const ox = col * tile;
+      const oy = row * tile;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(ox, oy, tile, tile);
+      ctx.clip();
+      drawFn(ox, oy);
       ctx.restore();
     }
 
-    // 0: Wind-Sculpted Alpine Norway Spruce (lush deep emerald-pine with sunlit tips & organic branch gaps)
-    paintTreeTile(0, 0, {
-      bark: '#422d20', trunkW: 8, tiers: 19, bareTrunkRatio: 0.14, taperPow: 0.62, maxW: 96, droop: 0.38, gapChance: 0.20,
-      dark: [26, 58, 42], mid: [48, 92, 56], light: [88, 134, 72], snow: 0.14,
+    // Tile 0: Old-Growth Asymmetric Alpine Norway Spruce (ragged broken spire, wind-gaps, drooping dark pine boughs)
+    paintTile(0, 0, (ox, oy) => {
+      const cx = ox + 128, baseY = oy + 248, topY = oy + 16;
+      const bend = -10 + rand() * 20;
+      ctx.strokeStyle = '#3d2a1e'; ctx.lineWidth = 10; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(cx, baseY); ctx.quadraticCurveTo(cx + bend, oy + 135, cx + bend * 0.3, topY + 18); ctx.stroke();
+      for (let i = 0; i < 14; i++) {
+        const u = 0.14 + (i / 13) * 0.80;
+        if (u > 0.30 && u < 0.78 && rand() < 0.24) continue;
+        const ty = baseY - u * (baseY - topY);
+        const tx = cx + bend * Math.sin(u * Math.PI) * 0.6;
+        const span = 88 * Math.pow(1 - u * 0.82, 0.72) * (0.55 + rand() * 0.75);
+        const side = (i & 1) === 0 ? -1 : 1;
+        drawBoughLimb(tx, ty, tx + side * span, ty + 14 + rand() * 14, 3.6 * (1 - u * 0.5), '#3d2a1e', [20, 46, 36], [38, 76, 48], [72, 114, 62], 0.14 * u, 4);
+        if (rand() < 0.68) {
+          drawBoughLimb(tx, ty + 5, tx - side * span * (0.45 + rand() * 0.55), ty + 16 + rand() * 12, 3.0 * (1 - u * 0.5), '#3d2a1e', [20, 46, 36], [38, 76, 48], [72, 114, 62], 0.14 * u, 3);
+        }
+      }
+      drawFoliageCluster(cx + bend * 0.3, topY + 16, 18, 20, 0.1, [24, 52, 40], [44, 84, 52], [80, 122, 66], 0.20, 16);
     });
-    // 1: Old-Growth Alpine Scots/Mountain Pine (tall bare reddish trunk, broad asymmetrical wind-blown umbrella crown!)
-    paintTreeTile(half, 0, {
-      bark: '#68402a', trunkW: 10, tiers: 15, bareTrunkRatio: 0.40, taperPow: 0.28, maxW: 108, droop: 0.16, gapChance: 0.24,
-      dark: [32, 66, 44], mid: [58, 102, 58], light: [104, 146, 74], snow: 0.06,
+
+    // Tile 1: Wind-Flagged High-Ridge Spruce (asymmetrical one-sided alpine krummholz-influenced pine)
+    paintTile(1, 0, (ox, oy) => {
+      const cx = ox + 118, baseY = oy + 248, topY = oy + 24;
+      ctx.strokeStyle = '#473124'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(cx - 8, baseY); ctx.quadraticCurveTo(cx + 6, oy + 140, cx + 22, topY + 18); ctx.stroke();
+      for (let i = 0; i < 12; i++) {
+        const u = 0.18 + (i / 11) * 0.76;
+        const ty = baseY - u * (baseY - topY);
+        const tx = M.lerp(cx - 8, cx + 22, u);
+        // Wind blows left-to-right: long streaming boughs on right, stunted irregular twigs on left.
+        const spanR = (42 + (1 - u) * 58) * (0.65 + rand() * 0.55);
+        const spanL = (16 + (1 - u) * 34) * (0.4 + rand() * 0.7);
+        drawBoughLimb(tx, ty, tx + spanR, ty + 6 + rand() * 12, 3.4, '#473124', [22, 48, 38], [42, 82, 52], [78, 118, 66], 0.18, 4);
+        if (rand() < 0.60) {
+          drawBoughLimb(tx, ty + 4, tx - spanL, ty + 10 + rand() * 10, 2.6, '#473124', [22, 48, 38], [42, 82, 52], [78, 118, 66], 0.12, 2);
+        }
+      }
+      drawFoliageCluster(cx + 26, topY + 20, 24, 16, 0.25, [24, 52, 40], [46, 86, 56], [84, 124, 70], 0.22, 16);
     });
-    // 2: Sunlit Golden-Hour Alpine Larch (luminous golden-amber needles catching sunset glow)
-    paintTreeTile(0, half, {
-      bark: '#523826', trunkW: 8, tiers: 17, bareTrunkRatio: 0.18, taperPow: 0.56, maxW: 94, droop: 0.32, gapChance: 0.22,
-      dark: [96, 74, 26], mid: [164, 122, 42], light: [228, 174, 68], snow: 0.05,
+
+    // Tile 2: Ancient Scots / Mountain Pine (crooked bare reddish trunk + flat-topped umbrella needle clouds — ZERO cone!)
+    paintTile(2, 0, (ox, oy) => {
+      const cx = ox + 128, baseY = oy + 248;
+      ctx.strokeStyle = '#6d4129'; ctx.lineWidth = 12; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(cx - 6, baseY); ctx.bezierCurveTo(cx - 22, oy + 175, cx + 24, oy + 118, cx + 4, oy + 62); ctx.stroke();
+      const branches = [
+        [cx - 4, oy + 112, cx - 78, oy + 82],
+        [cx + 6, oy + 104, cx + 82, oy + 76],
+        [cx + 2, oy + 82,  cx - 56, oy + 46],
+        [cx + 4, oy + 76,  cx + 64, oy + 44],
+        [cx + 2, oy + 62,  cx - 12, oy + 32],
+      ];
+      for (const b of branches) {
+        drawBoughLimb(b[0], b[1], b[2], b[3], 5.2, '#6d4129', [24, 54, 38], [46, 86, 50], [88, 128, 66], 0.06, 4);
+        drawFoliageCluster(b[2], b[3] - 4, 34 + rand() * 12, 18 + rand() * 8, (rand() - 0.5) * 0.25, [24, 54, 38], [48, 88, 52], [92, 132, 68], 0.08, 22);
+      }
     });
-    // 3: Snow-Dusted Subalpine Spruce (irregular frost-laden boughs for upper treeline stands)
-    paintTreeTile(half, half, {
-      bark: '#382a22', trunkW: 8, tiers: 18, bareTrunkRatio: 0.10, taperPow: 0.60, maxW: 98, droop: 0.44, gapChance: 0.18,
-      dark: [28, 56, 48], mid: [50, 88, 70], light: [88, 122, 98], snow: 0.72,
+
+    // Tile 3: Broad-Crowned Alpine Stone Pine / Cedar (gnarled spreading multi-tiered organic clouds)
+    paintTile(3, 0, (ox, oy) => {
+      const cx = ox + 128, baseY = oy + 248;
+      ctx.strokeStyle = '#4e3628'; ctx.lineWidth = 11; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(cx, baseY); ctx.quadraticCurveTo(cx - 10, oy + 140, cx + 4, oy + 42); ctx.stroke();
+      const pads = [
+        [-64, 158, 38, 18], [58, 152, 40, 19], [-52, 114, 42, 20], [54, 108, 42, 19],
+        [-38, 72, 36, 18],  [40, 68, 34, 18],  [0, 42, 42, 22],    [-4, 118, 36, 20],
+      ];
+      for (const p of pads) {
+        drawBoughLimb(cx, oy + p[1] + 18, cx + p[0], oy + p[1], 4.2, '#4e3628', [22, 50, 40], [42, 82, 54], [76, 118, 68], 0.14, 3);
+        drawFoliageCluster(cx + p[0], oy + p[1], p[2], p[3], (rand() - 0.5) * 0.22, [22, 50, 40], [44, 84, 54], [82, 122, 70], 0.16, 20);
+      }
+    });
+
+    // Tile 4: Natural Muted Autumn Alpine Larch (warm golden-bronze & olive-ochre, organic feathery sprays — NOT neon mustard!)
+    paintTile(0, 1, (ox, oy) => {
+      const cx = ox + 128, baseY = oy + 248, topY = oy + 22;
+      ctx.strokeStyle = '#533a27'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(cx, baseY); ctx.quadraticCurveTo(cx + 12, oy + 140, cx - 4, topY + 20); ctx.stroke();
+      for (let i = 0; i < 12; i++) {
+        const u = 0.22 + (i / 11) * 0.72;
+        if (rand() < 0.18) continue;
+        const ty = baseY - u * (baseY - topY);
+        const tx = cx + Math.sin(u * Math.PI) * 10;
+        const spanL = (26 + (1 - u) * 62) * (0.55 + rand() * 0.65);
+        const spanR = (26 + (1 - u) * 62) * (0.55 + rand() * 0.65);
+        drawBoughLimb(tx, ty, tx - spanL, ty + 10 + rand() * 12, 3.2, '#533a27', [78, 64, 28], [134, 102, 42], [186, 140, 62], 0.04, 3);
+        drawBoughLimb(tx, ty + 4, tx + spanR, ty + 10 + rand() * 12, 3.2, '#533a27', [78, 64, 28], [134, 102, 42], [186, 140, 62], 0.04, 3);
+      }
+      drawFoliageCluster(cx - 4, topY + 24, 24, 20, 0.0, [82, 68, 30], [138, 106, 44], [192, 146, 66], 0.05, 18);
+    });
+
+    // Tile 5: Snow-Laden Subalpine Spruce (heavy frost-laden drooping asymmetric limbs for upper treeline)
+    paintTile(1, 1, (ox, oy) => {
+      const cx = ox + 128, baseY = oy + 248, topY = oy + 18;
+      ctx.strokeStyle = '#362820'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(cx, baseY); ctx.quadraticCurveTo(cx - 8, oy + 135, cx + 4, topY + 18); ctx.stroke();
+      for (let i = 0; i < 13; i++) {
+        const u = 0.12 + (i / 12) * 0.82;
+        if (u > 0.25 && u < 0.78 && rand() < 0.20) continue;
+        const ty = baseY - u * (baseY - topY);
+        const tx = cx - Math.sin(u * Math.PI) * 8;
+        const span = (22 + Math.pow(1 - u * 0.85, 0.75) * 74) * (0.6 + rand() * 0.65);
+        drawBoughLimb(tx, ty, tx - span * (0.6 + rand() * 0.5), ty + 18 + rand() * 10, 3.4, '#362820', [22, 44, 42], [40, 74, 62], [74, 106, 92], 0.68, 4);
+        drawBoughLimb(tx, ty + 4, tx + span * (0.6 + rand() * 0.5), ty + 18 + rand() * 10, 3.4, '#362820', [22, 44, 42], [40, 74, 62], [74, 106, 92], 0.68, 4);
+      }
+      drawFoliageCluster(cx + 4, topY + 20, 22, 18, 0.0, [24, 46, 44], [46, 80, 66], [84, 114, 98], 0.78, 18);
+    });
+
+    // Tile 6: Alpine Krummholz & Juniper Scrub Bush (low, wide, gnarly wind-swept cushion shrub — anchors shores & runway bluffs!)
+    paintTile(2, 1, (ox, oy) => {
+      const cx = ox + 128, baseY = oy + 246;
+      const stems = [[-62, 154], [-22, 128], [26, 134], [68, 158], [0, 148]];
+      for (const s of stems) {
+        drawBoughLimb(cx, baseY, cx + s[0], oy + s[1], 4.8, '#4a3425', [24, 52, 34], [48, 86, 46], [86, 120, 58], 0.10, 3);
+        drawFoliageCluster(cx + s[0], oy + s[1], 42 + rand() * 14, 28 + rand() * 10, (rand() - 0.5) * 0.3, [24, 52, 34], [52, 90, 48], [94, 128, 62], 0.12, 26);
+      }
+    });
+
+    // Tile 7: Weathered Alpine Birch / High-Mountain Scrub-Pine (irregular multi-stem open-crowned foliage)
+    paintTile(3, 1, (ox, oy) => {
+      const cx = ox + 128, baseY = oy + 248;
+      ctx.strokeStyle = '#7c766d'; ctx.lineWidth = 6.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(cx - 4, baseY); ctx.quadraticCurveTo(cx - 28, oy + 150, cx - 18, oy + 52); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx + 4, baseY); ctx.quadraticCurveTo(cx + 26, oy + 155, cx + 24, oy + 62); ctx.stroke();
+      const clusters = [[-46, 110, 34, 24], [-18, 66, 38, 26], [38, 102, 36, 24], [24, 62, 34, 24], [2, 92, 32, 24]];
+      for (const c of clusters) {
+        drawFoliageCluster(cx + c[0], oy + c[1], c[2], c[3], (rand() - 0.5) * 0.4, [38, 64, 34], [74, 106, 48], [122, 146, 68], 0.04, 22);
+      }
     });
 
     return canvas;
   }
 
-  // Ecological clustered alpha-cutout conifer forest (pos3, norm3, [u, v, tint]) — ZERO cones, ZERO uniform rows!
+  // Ecological clustered alpha-cutout alpine forest & krummholz scrub (4x2 atlas, per-vertex AO, ZERO uniform rows or cones!).
   function buildForestMesh() {
     const data = [];
     const W = CFG.WORLD;
@@ -1142,51 +1552,55 @@
       data.push(p[0], p[1], p[2], n[0], n[1], n[2], u, v, tint);
     }
 
-    function pushCard(p0, p1, p2, p3, n, u0, v0, u1, v1, tint) {
-      pushVert(p0, n, u0, v1, tint);
-      pushVert(p1, n, u1, v1, tint);
-      pushVert(p2, n, u1, v0, tint);
-      pushVert(p0, n, u0, v1, tint);
-      pushVert(p2, n, u1, v0, tint);
-      pushVert(p3, n, u0, v0, tint);
+    function pushCard(p0, p1, p2, p3, n, u0, v0, u1, v1, tintBot, tintTop) {
+      pushVert(p0, n, u0, v1, tintBot);
+      pushVert(p1, n, u1, v1, tintBot);
+      pushVert(p2, n, u1, v0, tintTop);
+      pushVert(p0, n, u0, v1, tintBot);
+      pushVert(p2, n, u1, v0, tintTop);
+      pushVert(p3, n, u0, v0, tintTop);
     }
 
     let placed = 0;
-    const maxTrees = 4600;
+    const maxTrees = 4800;
 
     function addOrganicTree(x, y, z, hScale, wScale, tileIdx, tint, yaw, leanX, leanZ) {
-      const col = tileIdx & 1;
-      const row = (tileIdx >> 1) & 1;
-      const u0 = col * 0.5 + 0.01;
-      const u1 = col * 0.5 + 0.49;
-      const v0 = row * 0.5 + 0.01;
-      const v1 = row * 0.5 + 0.49;
+      const col = tileIdx & 3;
+      const row = (tileIdx >> 2) & 1;
+      const u0 = col * 0.25 + 0.006;
+      const u1 = col * 0.25 + 0.244;
+      const v0 = row * 0.50 + 0.012;
+      const v1 = row * 0.50 + 0.488;
 
-      const baseY = y - 1.5;
+      const baseY = y - 1.4;
       const topX = x + leanX * hScale;
       const topY = baseY + hScale;
       const topZ = z + leanZ * hScale;
+      // Grounded vertical AO: darker shaded lower trunk/boughs blending into soil, bright sunlit upper crown.
+      const tintBot = tint * 0.66;
+      const tintTop = tint * 1.12;
 
       for (let k = 0; k < 3; k++) {
-        const ang = yaw + k * (Math.PI / 3);
+        const ang = yaw + k * (Math.PI / 3) + (k - 1) * 0.14;
         const dx = Math.cos(ang) * wScale * 0.5;
         const dz = Math.sin(ang) * wScale * 0.5;
-        const n = M.vec3Norm([-Math.sin(ang) * 0.72, 0.58, Math.cos(ang) * 0.72]);
+        const n = M.vec3Norm([-Math.sin(ang) * 0.68, 0.64, Math.cos(ang) * 0.68]);
         const p0 = [x - dx, baseY, z - dz];
         const p1 = [x + dx, baseY, z + dz];
-        const p2 = [topX + dx * 0.92, topY, topZ + dz * 0.92];
-        const p3 = [topX - dx * 0.92, topY, topZ - dz * 0.92];
-        pushCard(p0, p1, p2, p3, n, u0, v0, u1, v1, tint);
+        const p2 = [topX + dx * 0.94, topY, topZ + dz * 0.94];
+        const p3 = [topX - dx * 0.94, topY, topZ - dz * 0.94];
+        pushCard(p0, p1, p2, p3, n, u0, v0, u1, v1, tintBot, tintTop);
       }
 
-      const midY = baseY + hScale * 0.52;
-      const rw = wScale * 0.44;
+      // Tilted volumetric upper bough cap breaks cross-card look from airborne chase cameras!
+      const midY = baseY + hScale * 0.58;
+      const rw = wScale * 0.46;
       const ca = Math.cos(yaw), sa = Math.sin(yaw);
-      const q0 = [x + (-ca - sa) * rw, midY - 0.6, z + (-sa + ca) * rw];
-      const q1 = [x + ( ca - sa) * rw, midY + 0.5, z + ( sa + ca) * rw];
-      const q2 = [x + ( ca + sa) * rw, midY + 0.8, z + ( sa - ca) * rw];
-      const q3 = [x + (-ca + sa) * rw, midY - 0.3, z + (-sa - ca) * rw];
-      pushCard(q0, q1, q2, q3, [0, 1, 0], u0 + 0.04, v0 + 0.04, u1 - 0.04, v1 - 0.14, tint);
+      const q0 = [x + (-ca - sa) * rw, midY - 0.9, z + (-sa + ca) * rw];
+      const q1 = [x + ( ca - sa) * rw, midY + 0.7, z + ( sa + ca) * rw];
+      const q2 = [x + ( ca + sa) * rw, midY + 1.0, z + ( sa - ca) * rw];
+      const q3 = [x + (-ca + sa) * rw, midY - 0.5, z + (-sa - ca) * rw];
+      pushCard(q0, q1, q2, q3, [0, 1, 0], u0 + 0.02, v0 + 0.03, u1 - 0.02, v1 - 0.16, tint * 0.96, tint * 1.06);
 
       placed++;
     }
@@ -1194,98 +1608,113 @@
     function tryPlaceStand(cx, cz, baseScaleMin, baseScaleSpan, standSize) {
       if (placed >= maxTrees) return;
       const cy = sampleTerrainHeight(cx, cz);
-      if (cy < 3.5 || cy > 78) return;
+      if (cy < 3.4 || cy > 66) return;
       const cNorm = sampleTerrainNormal(cx, cz);
-      // Strictly keep trees off steep rocky walls & high snowfields!
-      if (cNorm[1] < 0.65) return;
+      // Strictly keep trees off steep rocky cliff walls & above snowline!
+      if (cNorm[1] < 0.76) return;
 
       const moisture = fbm2(cx * 0.0046 + 4.1, cz * 0.0046 - 2.3, 3);
-      if (moisture < 0.36) return;
+      if (moisture < 0.35) return;
       const larchPocket = fbm2(cx * 0.0062 - 3.7, cz * 0.0062 + 5.2, 2);
 
       for (let k = 0; k < standSize && placed < maxTrees; k++) {
         const edgeFrac = Math.pow(rand(), 0.72);
         const ang = rand() * Math.PI * 2;
-        const rad = edgeFrac * (15 + standSize * 4.4);
+        const rad = edgeFrac * (14 + standSize * 4.2);
         const x = cx + Math.cos(ang) * rad;
         const z = cz + Math.sin(ang) * rad;
         const y = sampleTerrainHeight(x, z);
-        if (y < 3.6 || y > 82) continue;
+        if (y < 3.5 || y > 68) continue;
         const norm = sampleTerrainNormal(x, z);
-        const minNy = y < 52 ? 0.64 : 0.70;
+        // Check local slope AND wider 6m cliff-drop check so no tree ever clings to a sheer snowy cliff edge!
+        const minNy = y < 44 ? 0.75 : 0.80;
         if (norm[1] < minNy) continue;
+        const hDrop = Math.max(
+          Math.abs(sampleTerrainHeight(x + 6, z) - y),
+          Math.abs(sampleTerrainHeight(x - 6, z) - y),
+          Math.abs(sampleTerrainHeight(x, z + 6) - y),
+          Math.abs(sampleTerrainHeight(x, z - 6) - y)
+        );
+        if (hDrop > 4.2) continue;
 
         const local = worldToRunwayLocal(x, z);
-        if (Math.abs(local.along) < 312 && Math.abs(local.across - 12) < 82) continue;
-        if (local.along < -245 && local.along > -690 && Math.abs(local.across) < 64) continue;
+        if (Math.abs(local.along) < 312 && Math.abs(local.across - 12) < 84) continue;
+        if (local.along < -245 && local.along > -690 && Math.abs(local.across) < 66) continue;
 
-        const ageFactor = 1.12 - edgeFrac * 0.45;
-        const treelineFade = 1.0 - M.smoothstep(54, 82, y) * 0.45;
-        const hScale = (baseScaleMin + rand() * baseScaleSpan) * ageFactor * treelineFade;
-        const wScale = hScale * (0.64 + rand() * 0.28);
+        const ageFactor = 1.14 - edgeFrac * 0.48;
+        const treelineFade = 1.0 - M.smoothstep(48, 68, y) * 0.50;
+        let hScale = (baseScaleMin + rand() * baseScaleSpan) * ageFactor * treelineFade;
+        let wScale = hScale * (0.72 + rand() * 0.34);
 
         let tileIdx = 0;
-        if (y > 58 + rand() * 14) {
-          tileIdx = 3;
-        } else if (larchPocket > 0.54 && rand() < 0.48 && y > 14) {
-          tileIdx = 2;
-        } else if (rand() < 0.44) {
-          tileIdx = 1;
+        if (edgeFrac > 0.80 && rand() < 0.55) {
+          tileIdx = 6;
+          hScale *= 0.48;
+          wScale = hScale * (1.25 + rand() * 0.45);
+        } else if (y > 50 + rand() * 10) {
+          tileIdx = rand() < 0.74 ? 5 : 1;
+        } else if (larchPocket > 0.58 && rand() < 0.30 && y > 16) {
+          tileIdx = 4;
+        } else if (y < 28 && norm[1] > 0.85 && rand() < 0.14) {
+          tileIdx = 7; // alpine birch ONLY on gentle low-elevation valley floors!
         } else {
-          tileIdx = 0;
+          const rSp = rand();
+          tileIdx = rSp < 0.34 ? 2 : (rSp < 0.62 ? 3 : (rSp < 0.84 ? 0 : 1));
         }
 
-        const tint = 0.84 + rand() * 0.36;
+        const tint = 0.82 + rand() * 0.34;
         const yaw = rand() * Math.PI * 2;
-        const leanX = (rand() - 0.5) * 0.11;
-        const leanZ = (rand() - 0.5) * 0.11;
+        const leanX = (rand() - 0.5) * 0.13;
+        const leanZ = (rand() - 0.5) * 0.13;
         addOrganicTree(x, y, z, hScale, wScale, tileIdx, tint, yaw, leanX, leanZ);
       }
     }
 
-    // Pass 1: Ecological forest stands along canyon foothills, benches & hanging valleys.
-    for (let i = 0; i < 2800 && placed < 2900; i++) {
+    // Pass 1: Ecological stands along canyon foothills, glacial benches & hanging tributary valleys.
+    for (let i = 0; i < 2900 && placed < 3050; i++) {
       const x = M.lerp(-1720, 1020, rand());
       const cZ = fjordCenterZ(x);
       const side = rand() < 0.5 ? -1 : 1;
       const offset = 122 + Math.pow(rand(), 1.25) * 560;
-      tryPlaceStand(x, cZ + side * offset, 11.5, 11.5, 5 + ((rand() * 6) | 0));
+      tryPlaceStand(x, cZ + side * offset, 11.2, 11.8, 5 + ((rand() * 6) | 0));
     }
 
     // Pass 2: Broad alpine valley & bay perimeter stands.
-    for (let i = 0; i < 2500 && placed < maxTrees - 200; i++) {
+    for (let i = 0; i < 2500 && placed < maxTrees - 240; i++) {
       const x = M.lerp(W.minX + 120, W.maxX - 120, rand());
       const z = M.lerp(W.minZ + 120, W.maxZ - 120, rand());
-      tryPlaceStand(x, z, 11.0, 12.0, 4 + ((rand() * 6) | 0));
+      tryPlaceStand(x, z, 10.8, 12.2, 4 + ((rand() * 6) | 0));
     }
 
-    // Pass 3: Irregular coastal woodland clumps on the outer rocky bluffs of RWY 07 island (NO uniform rows!).
+    // Pass 3: Natural wind-swept Scots pines + krummholz scrub pockets tucked into rocky bluffs of RWY 07 promontory (ZERO rows!).
     const islandGroves = [
-      [-190, -78], [-70, -84], [95, -80], [215, -74],
-      [-165, 92], [180, 94], [248, 72],
+      [-182, -82], [-58, -86], [108, -82], [228, -74],
+      [-172, 92], [192, 94], [254, 70],
     ];
     for (let g = 0; g < islandGroves.length && placed < maxTrees; g++) {
       const center = runwayLocalToWorld(islandGroves[g][0], islandGroves[g][1], 0);
-      const count = 8 + ((rand() * 7) | 0);
+      const count = 9 + ((rand() * 7) | 0);
       for (let k = 0; k < count && placed < maxTrees; k++) {
         const ang = rand() * Math.PI * 2;
-        const rad = Math.pow(rand(), 0.72) * 25;
+        const rad = Math.pow(rand(), 0.72) * 26;
         const x = center[0] + Math.cos(ang) * rad;
         const z = center[2] + Math.sin(ang) * rad;
         const local = worldToRunwayLocal(x, z);
-        if (Math.abs(local.along) < 302 && Math.abs(local.across - 12) < 70) continue;
+        if (Math.abs(local.along) < 304 && Math.abs(local.across - 12) < 74) continue;
         const y = sampleTerrainHeight(x, z);
-        if (y < 6.5 || y > 17) continue;
-        const hScale = 9.0 + rand() * 8.0;
-        const tile = rand() < 0.25 ? 2 : (rand() < 0.5 ? 1 : 0);
-        addOrganicTree(x, y, z, hScale, hScale * (0.62 + rand() * 0.2), tile, 0.78 + rand() * 0.36, rand() * Math.PI * 2, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.08);
+        if (y < 6.0 || y > 17.5) continue;
+        const isShrub = rand() < 0.42;
+        const hScale = isShrub ? (3.6 + rand() * 3.4) : (8.5 + rand() * 8.2);
+        const wScale = isShrub ? hScale * (1.35 + rand() * 0.4) : hScale * (0.78 + rand() * 0.30);
+        const tile = isShrub ? 6 : (rand() < 0.44 ? 2 : (rand() < 0.74 ? 3 : (rand() < 0.90 ? 1 : 7)));
+        addOrganicTree(x, y, z, hScale, wScale, tile, 0.78 + rand() * 0.34, rand() * Math.PI * 2, (rand() - 0.5) * 0.12, (rand() - 0.5) * 0.12);
       }
     }
 
     return { vertices: new Float32Array(data), vertexCount: data.length / 9 };
   }
 
-  // Faceted granite coastal, island-bluff & talus scree boulders (breaks up smooth island shoreline & scree fans).
+  // Multi-faceted fractured cleaved granite boulders & interlocking talus rock clusters (ZERO 4-sided pyramids!).
   function buildBouldersMesh() {
     const mb = createMeshBuilder();
     let seed = 7731;
@@ -1293,54 +1722,95 @@
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
     }
-    function pushBoulder(x, y, z, s, snowTop) {
-      const rx = s * (0.8 + rand() * 0.55);
-      const ry = s * (0.45 + rand() * 0.42);
-      const rz = s * (0.8 + rand() * 0.55);
-      const shade = 0.72 + rand() * 0.44;
-      const col = [0.24 * shade, 0.26 * shade, 0.31 * shade];
-      const topCol = [
-        M.lerp(0.36 * shade, 0.86, snowTop),
-        M.lerp(0.37 * shade, 0.88, snowTop),
-        M.lerp(0.41 * shade, 0.92, snowTop),
-      ];
-      const a0 = [x - rx, y - ry * 0.55, z - rz * 0.78];
-      const a1 = [x + rx * 0.88, y - ry * 0.55, z - rz * 0.9];
-      const a2 = [x + rx, y - ry * 0.55, z + rz * 0.82];
-      const a3 = [x - rx * 0.92, y - ry * 0.55, z + rz];
-      const peak = [x + (rand() - 0.5) * rx * 0.42, y + ry * 0.88, z + (rand() - 0.5) * rz * 0.42];
-      mb.pushTri(peak, a1, a0, col);
-      mb.pushTri(peak, a2, a1, topCol);
-      mb.pushTri(peak, a3, a2, col);
-      mb.pushTri(peak, a0, a3, topCol);
+
+    // 14-face cleaved irregular granite polyhedron (2 stacked rings + beveled crown + flat cleavage cuts).
+    function pushCleavedRock(x, y, z, rx, ry, rz, yaw, snowTop, mossTop) {
+      const N = 6;
+      const ca = Math.cos(yaw), sa = Math.sin(yaw);
+      function xf(lx, ly, lz) {
+        return [
+          x + lx * ca - lz * sa,
+          y + ly,
+          z + lx * sa + lz * ca,
+        ];
+      }
+      const shade = 0.76 + rand() * 0.36;
+      const baseCol = [0.23 * shade, 0.245 * shade, 0.285 * shade];
+      const faceCol = [0.31 * shade, 0.32 * shade, 0.35 * shade];
+      let topCol = [0.38 * shade, 0.38 * shade, 0.40 * shade];
+      if (snowTop > 0.05) {
+        topCol = [M.lerp(topCol[0], 0.85, snowTop), M.lerp(topCol[1], 0.87, snowTop), M.lerp(topCol[2], 0.91, snowTop)];
+      } else if (mossTop > 0.05) {
+        topCol = [M.lerp(topCol[0], 0.22, mossTop), M.lerp(topCol[1], 0.31, mossTop), M.lerp(topCol[2], 0.18, mossTop)];
+      }
+
+      const ringBot = [];
+      const ringMid = [];
+      const ringTop = [];
+      for (let i = 0; i < N; i++) {
+        const a = (i / N) * Math.PI * 2 + (rand() - 0.5) * 0.28;
+        const cr = Math.cos(a), sr = Math.sin(a);
+        const radVar = 0.78 + rand() * 0.40;
+        const midVar = 0.72 + rand() * 0.34;
+        const topVar = 0.34 + rand() * 0.26;
+        ringBot.push(xf(cr * rx * radVar, -ry * 0.48, sr * rz * radVar));
+        ringMid.push(xf(cr * rx * midVar, ry * (0.20 + rand() * 0.26), sr * rz * midVar));
+        ringTop.push(xf(cr * rx * topVar + (rand() - 0.5) * rx * 0.15, ry * (0.72 + rand() * 0.26), sr * rz * topVar + (rand() - 0.5) * rz * 0.15));
+      }
+      const crown = xf((rand() - 0.5) * rx * 0.22, ry * (0.90 + rand() * 0.18), (rand() - 0.5) * rz * 0.22);
+
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N;
+        const sideC = (i & 1) === 0 ? baseCol : faceCol;
+        mb.pushQuad(ringBot[i], ringBot[j], ringMid[j], ringMid[i], sideC);
+        mb.pushQuad(ringMid[i], ringMid[j], ringTop[j], ringTop[i], faceCol);
+        mb.pushTri(ringTop[i], ringTop[j], crown, topCol);
+      }
     }
 
-    let count = 0;
-    for (let i = 0; i < 4000 && count < 520; i++) {
+    // Place interlocking geological rock cluster (1 anchor monolith + 2-3 companion fractured talus chunks).
+    function pushRockCluster(x, y, z, scale, snowTop, mossTop) {
+      const yaw = rand() * Math.PI * 2;
+      pushCleavedRock(x, y, z, scale * (0.9 + rand() * 0.45), scale * (0.52 + rand() * 0.40), scale * (0.85 + rand() * 0.45), yaw, snowTop, mossTop);
+      const companions = 2 + ((rand() * 2) | 0);
+      for (let k = 0; k < companions; k++) {
+        const a = yaw + (k + 0.5) * 2.1 + (rand() - 0.5) * 0.7;
+        const dist = scale * (0.75 + rand() * 0.85);
+        const cx = x + Math.cos(a) * dist;
+        const cz = z + Math.sin(a) * dist;
+        const cy = sampleTerrainHeight(cx, cz);
+        const cs = scale * (0.38 + rand() * 0.36);
+        pushCleavedRock(cx, cy, cz, cs * (0.9 + rand() * 0.4), cs * (0.48 + rand() * 0.35), cs * (0.9 + rand() * 0.4), rand() * Math.PI * 2, snowTop * 0.8, mossTop * 0.8);
+      }
+    }
+
+    // 1. Dense fjord canyon shoreline littoral boulders & cliff-base talus fans (anchors canyon walls to water!).
+    let clusters = 0;
+    for (let i = 0; i < 6500 && clusters < 340; i++) {
       const x = M.lerp(-1720, 1180, rand());
       const z = M.lerp(-1040, 1040, rand());
       const y = sampleTerrainHeight(x, z);
-      const isShore = y >= 0.2 && y <= 7.0;
-      const isTalus = y > 24 && y < 140 && sampleErosionAt(x, z) > 0.32;
+      const isShore = y >= -0.6 && y <= 7.5;
+      const isTalus = y > 20 && y < 145 && sampleErosionAt(x, z) > 0.22 && sampleTerrainNormal(x, z)[1] >= 0.62;
       if (!isShore && !isTalus) continue;
       const local = worldToRunwayLocal(x, z);
-      if (Math.abs(local.along) < 305 && Math.abs(local.across - 12) < 76) continue;
-      const s = isShore ? (2.4 + rand() * 4.6) : (2.0 + rand() * 3.8);
-      pushBoulder(x, y, z, s, y > 72 ? 0.55 : 0.0);
-      count++;
+      if (Math.abs(local.along) < 308 && Math.abs(local.across - 12) < 78) continue;
+      const s = isShore ? (3.2 + rand() * 5.0) : (2.6 + rand() * 4.2);
+      pushRockCluster(x, y, z, s, y > 74 ? 0.62 : 0.0, isShore && y > 2.2 ? 0.35 : 0.0);
+      clusters++;
     }
 
-    // Coastal basalt rock outcrops around the RWY 07 island rim (breaks up smooth oval island outline, approach kept clear!).
-    for (let i = 0; i < 160; i++) {
-      const ang = rand() * Math.PI * 2;
-      const along = Math.cos(ang) * (332 + (rand() - 0.5) * 32);
-      const across = 12 + Math.sin(ang) * (102 + (rand() - 0.5) * 20);
-      // Strictly keep western approach centerline clear!
-      if (along < -250 && Math.abs(across) < 58) continue;
+    // 2. Dense engineered basalt riprap & coastal rock outcrops ringing the RWY 07 promontory shoreline & western seawall flanks!
+    for (let i = 0; i < 150; i++) {
+      const ang = (i / 150) * Math.PI * 2 + (rand() - 0.5) * 0.04;
+      const along = Math.cos(ang) * (324 + (rand() - 0.5) * 28);
+      const across = 12 + Math.sin(ang) * (96 + (rand() - 0.5) * 18);
+      // Keep approach trestle centerline clear while lining both flanks of the western seawall with bold basalt riprap!
+      if (along < -250 && Math.abs(across) < 36) continue;
       const wp = runwayLocalToWorld(along, across, 0);
       const y = sampleTerrainHeight(wp[0], wp[2]);
-      if (y < 0.2 || y > 12.2) continue;
-      pushBoulder(wp[0], y, wp[2], 3.2 + rand() * 5.2, 0.0);
+      if (y < -1.0 || y > 13.0) continue;
+      pushRockCluster(wp[0], y, wp[2], 3.4 + rand() * 4.6, 0.0, y > 3.8 ? 0.28 : 0.0);
     }
     return mb.build();
   }
@@ -1369,13 +1839,13 @@
     return mb.build();
   }
 
-  // Ultra-smooth 48-segment sleek holographic target ring (crisp translucent energy ring, zero polygonal chunks!).
+  // Sleek ultra-thin 48-segment holographic target ring (crisp HUD-matched guide without cluttering frame).
   function buildRingMesh() {
     const mb = createMeshBuilder();
     const segs = 48;
     const outerR = 1.0;
-    const innerR = 0.948;
-    const depth = 0.028;
+    const innerR = 0.968;
+    const depth = 0.020;
     const colOuter = [1, 1, 1];
     const colInner = [0.78, 0.98, 1.0];
 
@@ -1405,10 +1875,10 @@
       const ang = k * Math.PI * 0.5;
       const ca = Math.cos(ang), sa = Math.sin(ang);
       const tx = -sa, ty = ca;
-      const p0 = [ca * 1.06 - tx * 0.016, sa * 1.06 - ty * 0.016, 0];
-      const p1 = [ca * 1.06 + tx * 0.016, sa * 1.06 + ty * 0.016, 0];
-      const p2 = [ca * 0.87 + tx * 0.008, sa * 0.87 + ty * 0.008, 0];
-      const p3 = [ca * 0.87 - tx * 0.008, sa * 0.87 - ty * 0.008, 0];
+      const p0 = [ca * 1.045 - tx * 0.012, sa * 1.045 - ty * 0.012, 0];
+      const p1 = [ca * 1.045 + tx * 0.012, sa * 1.045 + ty * 0.012, 0];
+      const p2 = [ca * 0.905 + tx * 0.006, sa * 0.905 + ty * 0.006, 0];
+      const p3 = [ca * 0.905 - tx * 0.006, sa * 0.905 - ty * 0.006, 0];
       mb.pushQuad(p0, p1, p2, p3, [1, 1, 1]);
     }
     return mb.build();

@@ -345,41 +345,49 @@
     ctx.stroke();
     ctx.restore();
 
-    // 3D-projected Target Diamond Box onto active ring or RWY 07 touchdown.
+    // 3D-projected Target Diamond Box onto active ring or RWY 07 touchdown — badge anchored neatly above top rim (12 o'clock) so center sightline & runway piano keys stay 100% clear!
     if (target && cam) {
-      const p = M.projectToScreen(cam.vp, target.pos, w, h);
       const distM = M.vec3Len(M.vec3Sub(target.pos, state.pos));
-      const tx = M.clamp(p.x, 76, w - 76);
-      const ty = M.clamp(p.y, 76, h - (state.cameraMode === 'cockpit' ? 240 : 155));
-      ctx.save();
-      ctx.strokeStyle = target.kind === 'runway' ? '#52ffd6' : COL_AMBER;
-      ctx.lineWidth = 1.8;
-      if (p.visible && !p.behind) {
-        // Target diamond reticle
-        const s = 13;
-        ctx.beginPath();
-        ctx.moveTo(tx, ty - s);
-        ctx.lineTo(tx + s, ty);
-        ctx.lineTo(tx, ty + s);
-        ctx.lineTo(tx - s, ty);
-        ctx.closePath();
+      if (!(target.kind === 'runway' && distM < 165)) {
+        const p = M.projectToScreen(cam.vp, target.pos, w, h);
+        const topRimPos = [target.pos[0], target.pos[1] + (target.radius || 20) * 1.18, target.pos[2]];
+        const pTop = M.projectToScreen(cam.vp, topRimPos, w, h);
+        const tx = M.clamp(p.x, 76, w - 76);
+        const ty = M.clamp(p.y, 76, h - (state.cameraMode === 'cockpit' ? 240 : 155));
+        ctx.save();
+        ctx.strokeStyle = target.kind === 'runway' ? '#52ffd6' : COL_AMBER;
+        ctx.lineWidth = 1.6;
+        if (p.visible && !p.behind) {
+          const s = 10;
+          ctx.beginPath();
+          ctx.moveTo(tx, ty - s);
+          ctx.lineTo(tx + s, ty);
+          ctx.lineTo(tx, ty + s);
+          ctx.lineTo(tx - s, ty);
+          ctx.closePath();
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(tx, ty, 9, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        // Anchor compact distance badge cleanly above the 12-o'clock outer ring rim (never over velocity vector or runway threshold!).
+        const lblX = M.clamp((pTop.visible && !pTop.behind ? pTop.x : tx) - 51, 18, w - 120);
+        const lblY = M.clamp((pTop.visible && !pTop.behind ? pTop.y : ty - 48) - 22, 122, h - 220);
+
+        ctx.fillStyle = 'rgba(6, 14, 24, 0.70)';
+        roundRectPath(ctx, lblX, lblY, 102, 17, 3);
+        ctx.fill();
+        ctx.strokeStyle = target.kind === 'runway' ? 'rgba(82,255,214,0.45)' : 'rgba(255,200,87,0.45)';
+        ctx.lineWidth = 1;
         ctx.stroke();
-      } else {
-        // Off-screen edge chevron
-        ctx.beginPath();
-        ctx.arc(tx, ty, 9, 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.fillStyle = target.kind === 'runway' ? '#52ffd6' : COL_AMBER;
+        ctx.font = '700 10px Consolas, "Courier New", monospace';
+        ctx.textAlign = 'center';
+        const distTxt = distM >= 1000 ? `${(distM / 1852).toFixed(2)} NM` : `${Math.round(distM)} M`;
+        ctx.fillText(`${target.kind === 'runway' ? 'RWY 07' : 'GATE ' + String(state.nextRing + 1).padStart(2, '0')} · ${distTxt}`, lblX + 51, lblY + 12);
+        ctx.restore();
       }
-      // Place distance label above diamond so it never obscures the aircraft tail or runway threshold below.
-      const lblY = ty - 34;
-      ctx.fillStyle = 'rgba(6, 14, 24, 0.84)';
-      ctx.fillRect(tx - 54, lblY, 108, 17);
-      ctx.fillStyle = target.kind === 'runway' ? '#52ffd6' : COL_AMBER;
-      ctx.font = '700 10px Consolas, "Courier New", monospace';
-      ctx.textAlign = 'center';
-      const distTxt = distM >= 1000 ? `${(distM / 1852).toFixed(2)} NM` : `${Math.round(distM)} M`;
-      ctx.fillText(`${target.kind === 'runway' ? 'RWY 07' : 'GATE ' + String(state.nextRing + 1).padStart(2, '0')} · ${distTxt}`, tx, lblY + 12);
-      ctx.restore();
     }
   }
 
@@ -730,57 +738,89 @@
     ctx.fillStyle = glassGrad;
     ctx.fillRect(0, 0, w, panelTop + 30);
 
-    // Sculpted upper-corner fighter canopy arch & thick beveled side pillars (reads as real 3D frame, not flat 2D lines).
+    // Sculpted 3D-beveled outer fighter canopy arch, side A-pillars, compact tinted glass HUD combiner & recessed cockpit glareshield!
     function drawStrut(xBot, yBot, xTop, yTop, flip) {
       ctx.beginPath();
-      ctx.moveTo(xBot - flip * 14, yBot);
-      ctx.lineTo(xTop - flip * 10, yTop);
-      ctx.lineTo(xTop + flip * 14, yTop);
-      ctx.lineTo(xBot + flip * 22, yBot);
+      ctx.moveTo(xBot - flip * 16, yBot);
+      ctx.lineTo(xTop - flip * 12, yTop);
+      ctx.lineTo(xTop + flip * 16, yTop);
+      ctx.lineTo(xBot + flip * 26, yBot);
       ctx.closePath();
-      const sg = ctx.createLinearGradient(xBot - flip * 14, yBot, xBot + flip * 22, yBot);
-      sg.addColorStop(0.0, '#0a0f18');
-      sg.addColorStop(0.42, '#1c2636');
-      sg.addColorStop(0.76, '#121a28');
+      const sg = ctx.createLinearGradient(xBot - flip * 16, yBot, xBot + flip * 26, yBot);
+      sg.addColorStop(0.0, '#090e16');
+      sg.addColorStop(0.38, '#263448');
+      sg.addColorStop(0.68, '#172233');
       sg.addColorStop(1.0, '#070b12');
       ctx.fillStyle = sg;
       ctx.fill();
 
-      // Sunlit warm-gold inner machined bevel edge.
-      ctx.strokeStyle = flip > 0 ? 'rgba(255, 196, 132, 0.36)' : 'rgba(148, 184, 224, 0.30)';
-      ctx.lineWidth = 1.8;
+      // Sunlit machined titanium chamfer edge along inner canopy rail.
+      ctx.strokeStyle = flip > 0 ? 'rgba(255, 206, 144, 0.48)' : 'rgba(154, 192, 234, 0.38)';
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
-      ctx.moveTo(xBot + flip * 20, yBot);
-      ctx.lineTo(xTop + flip * 13, yTop);
+      ctx.moveTo(xBot + flip * 23, yBot);
+      ctx.lineTo(xTop + flip * 14, yTop);
       ctx.stroke();
 
-      // Subtle machined rivet fasteners along inner canopy frame.
-      ctx.fillStyle = 'rgba(190, 210, 232, 0.28)';
+      // Machined hex fasteners along inner canopy bow.
+      ctx.fillStyle = 'rgba(204, 222, 242, 0.36)';
       for (let i = 1; i <= 7; i++) {
         const t = i / 8;
-        const rx = M.lerp(xBot + flip * 6, xTop + flip * 3, t);
+        const rx = M.lerp(xBot + flip * 8, xTop + flip * 4, t);
         const ry = M.lerp(yBot, yTop, t);
         ctx.beginPath();
-        ctx.arc(rx, ry, 2.0, 0, Math.PI * 2);
+        ctx.arc(rx, ry, 2.2, 0, Math.PI * 2);
         ctx.fill();
       }
     }
-    drawStrut(6, panelTop + 30, w * 0.088, -4, 1);
-    drawStrut(w - 6, panelTop + 30, w * 0.912, -4, -1);
+    drawStrut(6, panelTop + 34, w * 0.088, -4, 1);
+    drawStrut(w - 6, panelTop + 34, w * 0.912, -4, -1);
 
-    // Subtle upper canopy arch shadow bow framing top windscreen corners.
-    ctx.strokeStyle = 'rgba(10, 16, 26, 0.82)';
-    ctx.lineWidth = 10;
+    // Continuous curved upper canopy bow smoothly joining both A-pillars.
+    ctx.strokeStyle = 'rgba(14, 22, 34, 0.92)';
+    ctx.lineWidth = 14;
     ctx.beginPath();
-    ctx.moveTo(w * 0.085, 0);
-    ctx.quadraticCurveTo(w * 0.5, 22, w * 0.915, 0);
+    ctx.moveTo(w * 0.082, -2);
+    ctx.quadraticCurveTo(w * 0.5, 24, w * 0.918, -2);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255, 198, 134, 0.25)';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(255, 206, 144, 0.34)';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(w * 0.088, 5);
-    ctx.quadraticCurveTo(w * 0.5, 27, w * 0.912, 5);
+    ctx.moveTo(w * 0.086, 5);
+    ctx.quadraticCurveTo(w * 0.5, 30, w * 0.914, 5);
     ctx.stroke();
+
+    // Crisp, semi-transparent optical green-tinted fighter HUD combiner glass seated neatly on short compact glareshield brackets!
+    const hudW = 310;
+    const hudTop = Math.round(h * 0.175);
+    const hudBot = panelTop - 16;
+    const hudL = (w - hudW) * 0.5;
+    const hudR = (w + hudW) * 0.5;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(hudL + 22, hudTop);
+    ctx.lineTo(hudR - 22, hudTop);
+    ctx.lineTo(hudR, hudBot);
+    ctx.lineTo(hudL, hudBot);
+    ctx.closePath();
+    const hGlass = ctx.createLinearGradient(hudL, hudTop, hudR, hudBot);
+    hGlass.addColorStop(0.0, 'rgba(64, 240, 200, 0.055)');
+    hGlass.addColorStop(0.5, 'rgba(90, 215, 245, 0.025)');
+    hGlass.addColorStop(1.0, 'rgba(64, 240, 200, 0.050)');
+    ctx.fillStyle = hGlass;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(140, 255, 226, 0.34)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    // Short compact titanium combiner mount brackets seated cleanly on top of the glareshield coaming.
+    for (const bx of [hudL + 6, hudR - 14]) {
+      ctx.fillStyle = '#243042';
+      ctx.fillRect(bx, hudBot - 16, 8, 26);
+      ctx.strokeStyle = 'rgba(255, 206, 144, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, hudBot - 16, 8, 26);
+    }
+    ctx.restore();
 
     // Multi-layered contoured brushed-titanium & matte-carbon glareshield console with top sunlit bevel lip.
     ctx.beginPath();

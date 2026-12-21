@@ -140,8 +140,8 @@
       maxX: 1450,
       minZ: -1200,
       maxZ: 1200,
-      gridX: 440,
-      gridZ: 320,
+      gridX: 510,
+      gridZ: 380,
     },
     RUNWAY: {
       name: 'RWY 07',

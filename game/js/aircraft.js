@@ -1,17 +1,29 @@
-// SKYWARD: Alpine Approach — Smooth-lofted twin-engine jet (VX-7), reflective glass canopy, and vapor trail builder.
+// SKYWARD: Alpine Approach — High-resolution spline-lofted twin-engine jet (VX-7), louvered titanium nozzles,
+// NACA-airfoil wings & twin tails, reflective teardrop canopy + cockpit interior, articulated flaps/airbrake/gear, and 3D cockpit frame.
 (function (global) {
   'use strict';
 
   const M = global.SKYWARD_MATH;
 
+  function lerpCol(a, b, t) {
+    return [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t,
+      a[2] + (b[2] - a[2]) * t,
+    ];
+  }
+
   function makeBuilder() {
     const data = [];
-    function pushTriN(a, na, b, nb, c, nc, col) {
+    function pushTriNC(a, na, ca, b, nb, cb, c, nc, cc) {
       data.push(
-        a[0], a[1], a[2], na[0], na[1], na[2], col[0], col[1], col[2],
-        b[0], b[1], b[2], nb[0], nb[1], nb[2], col[0], col[1], col[2],
-        c[0], c[1], c[2], nc[0], nc[1], nc[2], col[0], col[1], col[2]
+        a[0], a[1], a[2], na[0], na[1], na[2], ca[0], ca[1], ca[2],
+        b[0], b[1], b[2], nb[0], nb[1], nb[2], cb[0], cb[1], cb[2],
+        c[0], c[1], c[2], nc[0], nc[1], nc[2], cc[0], cc[1], cc[2]
       );
+    }
+    function pushTriN(a, na, b, nb, c, nc, col) {
+      pushTriNC(a, na, col, b, nb, col, c, nc, col);
     }
     function pushTri(a, b, c, col) {
       const n = M.vec3Norm(M.vec3Cross(M.vec3Sub(b, a), M.vec3Sub(c, a)));
@@ -35,36 +47,93 @@
       pushQuad(p000, p001, p011, p010, col);
     }
 
-    // Smooth 16-segment elliptical loft ring with analytical continuous vertex normals (zero boxy facets).
-    function pushSmoothLoft(z0, rx0, rt0, rb0, yOff0, z1, rx1, rt1, rb1, yOff1, colTop, colSide, colBot, segs) {
-      const N = segs || 16;
-      const r0 = [], r1 = [], n0 = [], n1 = [];
-      const dz = z1 - z0 || 1;
-      for (let i = 0; i < N; i++) {
-        const ang = (i / N) * Math.PI * 2;
-        const sa = Math.sin(ang);
-        const ca = Math.cos(ang);
-        const ry0 = ca >= 0 ? rt0 : rb0;
-        const ry1 = ca >= 0 ? rt1 : rb1;
-        r0.push([sa * rx0, yOff0 + ca * ry0, z0]);
-        r1.push([sa * rx1, yOff1 + ca * ry1, z1]);
-        const dr = ((rx1 - rx0) * Math.abs(sa) + (ry1 - ry0) * Math.abs(ca)) / dz;
-        n0.push(M.vec3Norm([sa / Math.max(rx0, 0.04), ca / Math.max(ry0, 0.04), -dr * 0.65]));
-        n1.push(M.vec3Norm([sa / Math.max(rx1, 0.04), ca / Math.max(ry1, 0.04), -dr * 0.65]));
+    // Multi-station continuous spline loft with averaged cross-station analytical vertex normals & smooth color gradients!
+    // Each station: { z, rx, rt, rb, yOff, chine?, colTop, colSide, colBot }
+    function pushMultiStationLoft(stations, segs, capFront, capBack) {
+      const N = segs || 32;
+      const S = stations.length;
+      const rings = [];
+      const cols = [];
+
+      for (let s = 0; s < S; s++) {
+        const st = stations[s];
+        const ch = st.chine || 0;
+        const pts = [];
+        const cs = [];
+        for (let i = 0; i < N; i++) {
+          const ang = (i / N) * Math.PI * 2;
+          const sa = Math.sin(ang);
+          const ca = Math.cos(ang);
+          // Subtle stealth/fighter fuselage chine flattens the lower-side edge cleanly when ch > 0.
+          const ry = ca >= 0 ? st.rt : st.rb;
+          const chineBoost = ch * Math.pow(Math.abs(sa), 3.0) * (1 - Math.abs(ca));
+          const x = sa * (st.rx + chineBoost);
+          const y = st.yOff + ca * ry - ch * 0.12 * (1 - Math.abs(ca));
+          pts.push([x, y, st.z]);
+          // Continuous smooth livery color interpolation (zero harsh polygonal facet bands!).
+          let c;
+          if (ca >= 0) {
+            c = lerpCol(st.colSide, st.colTop, M.smoothstep(0.08, 0.72, ca));
+          } else {
+            c = lerpCol(st.colSide, st.colBot, M.smoothstep(0.08, 0.68, -ca));
+          }
+          cs.push(c);
+        }
+        rings.push(pts);
+        cols.push(cs);
       }
-      for (let i = 0; i < N; i++) {
-        const j = (i + 1) % N;
-        const ca = Math.cos(((i + 0.5) / N) * Math.PI * 2);
-        const col = ca > 0.32 ? colTop : (ca < -0.32 ? colBot : colSide);
-        pushTriN(r0[i], n0[i], r0[j], n0[j], r1[j], n1[j], col);
-        pushTriN(r0[i], n0[i], r1[j], n1[j], r1[i], n1[i], col);
+
+      // Compute smooth averaged vertex normals across both circumferential AND longitudinal neighbor stations.
+      const norms = [];
+      for (let s = 0; s < S; s++) {
+        const s0 = Math.max(0, s - 1);
+        const s1 = Math.min(S - 1, s + 1);
+        const nRow = [];
+        for (let i = 0; i < N; i++) {
+          const i0 = (i - 1 + N) % N;
+          const i1 = (i + 1) % N;
+          const tCirc = M.vec3Sub(rings[s][i1], rings[s][i0]);
+          const tLong = M.vec3Sub(rings[s1][i], rings[s0][i]);
+          let n = M.vec3Norm(M.vec3Cross(tCirc, tLong));
+          // Ensure outward orientation.
+          const p = rings[s][i];
+          const st = stations[s];
+          if (n[0] * p[0] + n[1] * (p[1] - st.yOff) < 0) n = [-n[0], -n[1], -n[2]];
+          nRow.push(n);
+        }
+        norms.push(nRow);
+      }
+
+      for (let s = 0; s < S - 1; s++) {
+        for (let i = 0; i < N; i++) {
+          const j = (i + 1) % N;
+          pushTriNC(rings[s][i], norms[s][i], cols[s][i], rings[s][j], norms[s][j], cols[s][j], rings[s + 1][j], norms[s + 1][j], cols[s + 1][j]);
+          pushTriNC(rings[s][i], norms[s][i], cols[s][i], rings[s + 1][j], norms[s + 1][j], cols[s + 1][j], rings[s + 1][i], norms[s + 1][i], cols[s + 1][i]);
+        }
+      }
+
+      if (capFront) {
+        const st0 = stations[0];
+        const cPt = [0, st0.yOff, st0.z - 0.08];
+        for (let i = 0; i < N; i++) {
+          const j = (i + 1) % N;
+          pushTriNC(cPt, [0, 0, -1], st0.colTop, rings[0][j], norms[0][j], cols[0][j], rings[0][i], norms[0][i], cols[0][i]);
+        }
+      }
+      if (capBack) {
+        const stL = stations[S - 1];
+        const cPt = [0, stL.yOff, stL.z + 0.06];
+        for (let i = 0; i < N; i++) {
+          const j = (i + 1) % N;
+          pushTriNC(cPt, [0, 0, 1], stL.colSide, rings[S - 1][i], norms[S - 1][i], cols[S - 1][i], rings[S - 1][j], norms[S - 1][j], cols[S - 1][j]);
+        }
       }
     }
 
-    // Smooth elliptical tube along Z centered at (cx, cy) — used for contoured engine nacelles and nozzles.
+    // Smooth elliptical tube along Z centered at (cx, cy) with continuous normals.
     function pushTube(cx, cy, z0, rx0, ry0, z1, rx1, ry1, colTop, colBot, segs) {
-      const N = segs || 14;
-      const r0 = [], r1 = [], n0 = [], n1 = [];
+      const N = segs || 20;
+      const r0 = [], r1 = [], n0 = [], n1 = [], c0 = [], c1 = [];
       const dz = z1 - z0 || 1;
       for (let i = 0; i < N; i++) {
         const ang = (i / N) * Math.PI * 2;
@@ -73,209 +142,510 @@
         r0.push([cx + sa * rx0, cy + ca * ry0, z0]);
         r1.push([cx + sa * rx1, cy + ca * ry1, z1]);
         const dr = ((rx1 - rx0) * Math.abs(sa) + (ry1 - ry0) * Math.abs(ca)) / dz;
-        n0.push(M.vec3Norm([sa / Math.max(rx0, 0.04), ca / Math.max(ry0, 0.04), -dr * 0.55]));
-        n1.push(M.vec3Norm([sa / Math.max(rx1, 0.04), ca / Math.max(ry1, 0.04), -dr * 0.55]));
+        n0.push(M.vec3Norm([sa / Math.max(rx0, 0.03), ca / Math.max(ry0, 0.03), -dr * 0.65]));
+        n1.push(M.vec3Norm([sa / Math.max(rx1, 0.03), ca / Math.max(ry1, 0.03), -dr * 0.65]));
+        const col = lerpCol(colBot, colTop, ca * 0.5 + 0.5);
+        c0.push(col);
+        c1.push(col);
       }
       for (let i = 0; i < N; i++) {
         const j = (i + 1) % N;
-        const ca = Math.cos(((i + 0.5) / N) * Math.PI * 2);
-        const col = ca >= -0.15 ? colTop : colBot;
-        pushTriN(r0[i], n0[i], r0[j], n0[j], r1[j], n1[j], col);
-        pushTriN(r0[i], n0[i], r1[j], n1[j], r1[i], n1[i], col);
+        pushTriNC(r0[i], n0[i], c0[i], r0[j], n0[j], c0[j], r1[j], n1[j], c1[j]);
+        pushTriNC(r0[i], n0[i], c0[i], r1[j], n1[j], c1[j], r1[i], n1[i], c1[i]);
       }
     }
 
-    // Smooth wheel cylinder along X axle.
-    function pushWheel(cx, cy, cz, radius, halfW, col) {
-      const N = 12;
+    // Arbitrary-axis cylinder (for landing gear oleo struts, diagonal drag braces, hydraulic actuators!).
+    function pushCylBetween(pA, pB, rA, rB, col, segs) {
+      const N = segs || 12;
+      const axis = M.vec3Sub(pB, pA);
+      const len = M.vec3Len(axis);
+      if (len < 1e-4) return;
+      const dir = M.vec3Scale(axis, 1 / len);
+      const ref = Math.abs(dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+      const u = M.vec3Norm(M.vec3Cross(dir, ref));
+      const v = M.vec3Cross(dir, u);
+      const ringA = [], ringB = [], ns = [];
+      for (let i = 0; i < N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const n = [u[0] * ca + v[0] * sa, u[1] * ca + v[1] * sa, u[2] * ca + v[2] * sa];
+        ns.push(n);
+        ringA.push([pA[0] + n[0] * rA, pA[1] + n[1] * rA, pA[2] + n[2] * rA]);
+        ringB.push([pB[0] + n[0] * rB, pB[1] + n[1] * rB, pB[2] + n[2] * rB]);
+      }
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N;
+        pushTriN(ringA[i], ns[i], ringA[j], ns[j], ringB[j], ns[j], col);
+        pushTriN(ringA[i], ns[i], ringB[j], ns[j], ringB[i], ns[i], col);
+      }
+    }
+
+    // Detailed aviation wheel with rounded tire tread, sidewall bevel, and recessed metallic hub rim.
+    function pushDetailedWheel(cx, cy, cz, radius, halfW, tireCol, hubCol) {
+      const N = 18;
+      const rHub = radius * 0.54;
+      const rBevel = radius * 0.90;
+      const wInner = halfW * 0.72;
       for (let i = 0; i < N; i++) {
         const a0 = (i / N) * Math.PI * 2;
         const a1 = ((i + 1) / N) * Math.PI * 2;
         const c0 = Math.cos(a0), s0 = Math.sin(a0);
         const c1 = Math.cos(a1), s1 = Math.sin(a1);
-        const l0 = [cx - halfW, cy + c0 * radius, cz + s0 * radius];
-        const l1 = [cx - halfW, cy + c1 * radius, cz + s1 * radius];
-        const r0 = [cx + halfW, cy + c0 * radius, cz + s0 * radius];
-        const r1 = [cx + halfW, cy + c1 * radius, cz + s1 * radius];
         const n0 = [0, c0, s0], n1 = [0, c1, s1];
-        pushTriN(l0, n0, r0, n0, r1, n1, col);
-        pushTriN(l0, n0, r1, n1, l1, n1, col);
-        pushTri([cx - halfW, cy, cz], l1, l0, [col[0] * 1.4, col[1] * 1.4, col[2] * 1.45]);
-        pushTri([cx + halfW, cy, cz], r0, r1, [col[0] * 1.4, col[1] * 1.4, col[2] * 1.45]);
+        // Outer tread band.
+        const tl0 = [cx - wInner, cy + c0 * radius, cz + s0 * radius];
+        const tl1 = [cx - wInner, cy + c1 * radius, cz + s1 * radius];
+        const tr0 = [cx + wInner, cy + c0 * radius, cz + s0 * radius];
+        const tr1 = [cx + wInner, cy + c1 * radius, cz + s1 * radius];
+        pushTriN(tl0, n0, tr0, n0, tr1, n1, tireCol);
+        pushTriN(tl0, n0, tr1, n1, tl1, n1, tireCol);
+        // Sidewall shoulders & metallic hub discs on both left and right sides.
+        for (const side of [-1, 1]) {
+          const sxOut = cx + side * halfW;
+          const sxIn = cx + side * wInner;
+          const t0 = [sxIn, cy + c0 * radius, cz + s0 * radius];
+          const t1 = [sxIn, cy + c1 * radius, cz + s1 * radius];
+          const b0 = [sxOut, cy + c0 * rBevel, cz + s0 * rBevel];
+          const b1 = [sxOut, cy + c1 * rBevel, cz + s1 * rBevel];
+          const h0 = [sxOut, cy + c0 * rHub, cz + s0 * rHub];
+          const h1 = [sxOut, cy + c1 * rHub, cz + s1 * rHub];
+          const hC = [sxOut - side * 0.02, cy, cz];
+          if (side > 0) {
+            pushQuad(t0, b0, b1, t1, tireCol);
+            pushQuad(b0, h0, h1, b1, tireCol);
+            pushTri(hC, h0, h1, hubCol);
+          } else {
+            pushQuad(t1, b1, b0, t0, tireCol);
+            pushQuad(b1, h1, h0, b0, tireCol);
+            pushTri(hC, h1, h0, hubCol);
+          }
+        }
       }
     }
 
     return {
       pushTri,
       pushTriN,
+      pushTriNC,
       pushQuad,
       pushBox,
-      pushSmoothLoft,
+      pushMultiStationLoft,
       pushTube,
-      pushWheel,
+      pushCylBetween,
+      pushDetailedWheel,
       build: function () {
         return { vertices: new Float32Array(data), vertexCount: data.length / 9 };
       },
     };
   }
 
-  // Swept 3D cambered airfoil panel with smooth upper/lower normals and tapered tip.
-  function addSweptAirfoil(mb, side, xRoot, rootZ, rootLen, tipX, tipZ, tipLen, yRoot, yTip, thickRoot, thickTip, colTop, colBot, colLead) {
+  // True 8-point NACA cambered airfoil swept wing / stabilator panel (rounded leading edge, curved upper/lower camber!).
+  function addNacaWingPanel(mb, side, xRoot, rootZ, rootLen, tipX, tipZ, tipLen, yRoot, yTip, thickRoot, thickTip, colTop, colBot, colLead) {
     const s = side;
-    const midFrac = 0.34;
-    function spanStation(x, y, z0, len, th) {
-      return {
-        le: [x, y - th * 0.14, z0],
-        topMid: [x, y + th * 0.56, z0 + len * midFrac],
-        botMid: [x, y - th * 0.44, z0 + len * midFrac],
-        te: [x, y - th * 0.08, z0 + len],
-      };
-    }
-    const r = spanStation(s * xRoot, yRoot, rootZ, rootLen, thickRoot);
-    const t = spanStation(s * tipX, yTip, tipZ, tipLen, thickTip);
-    const nUpF = M.vec3Norm([0, 0.96, -0.26]);
-    const nUpA = M.vec3Norm([0, 0.98, 0.16]);
-    const nDnF = M.vec3Norm([0, -0.96, -0.22]);
-    const nDnA = M.vec3Norm([0, -0.98, 0.15]);
-    const nLE = M.vec3Norm([s * 0.25, 0.0, -0.96]);
+    // Chordwise NACA-2412-like stations: [u, yTop, yBot]
+    const prof = [
+      [0.00,  0.00,  0.00],
+      [0.07,  0.34, -0.24],
+      [0.20,  0.54, -0.36],
+      [0.38,  0.58, -0.34],
+      [0.62,  0.42, -0.22],
+      [0.84,  0.20, -0.10],
+      [1.00,  0.02, -0.02],
+    ];
+    const P = prof.length;
 
-    function quadN(a, na, b, nb, c, nc, d, nd, col) {
-      mb.pushTriN(a, na, b, nb, c, nc, col);
-      mb.pushTriN(a, na, c, nc, d, nd, col);
+    function buildSection(x, y, z0, len, th) {
+      const top = [], bot = [], nTop = [], nBot = [];
+      for (let i = 0; i < P; i++) {
+        const u = prof[i][0];
+        top.push([x, y + prof[i][1] * th, z0 + u * len]);
+        bot.push([x, y + prof[i][2] * th, z0 + u * len]);
+      }
+      for (let i = 0; i < P; i++) {
+        const i0 = Math.max(0, i - 1);
+        const i1 = Math.min(P - 1, i + 1);
+        const dzT = top[i1][2] - top[i0][2] || 0.01;
+        const dyT = top[i1][1] - top[i0][1];
+        const dzB = bot[i1][2] - bot[i0][2] || 0.01;
+        const dyB = bot[i1][1] - bot[i0][1];
+        nTop.push(i === 0 ? M.vec3Norm([s * 0.20, 0.16, -0.96]) : M.vec3Norm([0, dzT, -dyT]));
+        nBot.push(i === 0 ? M.vec3Norm([s * 0.20, -0.16, -0.96]) : M.vec3Norm([0, -dzB, dyB]));
+      }
+      return { top, bot, nTop, nBot };
     }
 
-    if (s > 0) {
-      quadN(r.le, nLE, t.le, nLE, t.topMid, nUpF, r.topMid, nUpF, colLead || colTop);
-      quadN(r.topMid, nUpF, t.topMid, nUpF, t.te, nUpA, r.te, nUpA, colTop);
-      quadN(r.botMid, nDnF, t.botMid, nDnF, t.le, nLE, r.le, nLE, colBot);
-      quadN(r.te, nDnA, t.te, nDnA, t.botMid, nDnF, r.botMid, nDnF, colBot);
-      mb.pushTri(t.le, t.botMid, t.topMid, colTop);
-      mb.pushTri(t.topMid, t.botMid, t.te, colTop);
-    } else {
-      quadN(t.le, nLE, r.le, nLE, r.topMid, nUpF, t.topMid, nUpF, colLead || colTop);
-      quadN(t.topMid, nUpF, r.topMid, nUpF, r.te, nUpA, t.te, nUpA, colTop);
-      quadN(t.botMid, nDnF, r.botMid, nDnF, r.le, nLE, t.le, nLE, colBot);
-      quadN(t.te, nDnA, r.te, nDnA, r.botMid, nDnF, t.botMid, nDnF, colBot);
-      mb.pushTri(t.le, t.topMid, t.botMid, colTop);
-      mb.pushTri(t.topMid, t.te, t.botMid, colTop);
+    const r = buildSection(s * xRoot, yRoot, rootZ, rootLen, thickRoot);
+    const t = buildSection(s * tipX, yTip, tipZ, tipLen, thickTip);
+
+    for (let i = 0; i < P - 1; i++) {
+      const cT = i < 2 ? (colLead || colTop) : colTop;
+      const cB = i < 1 ? (colLead || colBot) : colBot;
+      if (s > 0) {
+        mb.pushTriN(r.top[i], r.nTop[i], t.top[i], t.nTop[i], t.top[i + 1], t.nTop[i + 1], cT);
+        mb.pushTriN(r.top[i], r.nTop[i], t.top[i + 1], t.nTop[i + 1], r.top[i + 1], r.nTop[i + 1], cT);
+        mb.pushTriN(r.bot[i + 1], r.nBot[i + 1], t.bot[i + 1], t.nBot[i + 1], t.bot[i], t.nBot[i], cB);
+        mb.pushTriN(r.bot[i + 1], r.nBot[i + 1], t.bot[i], t.nBot[i], r.bot[i], r.nBot[i], cB);
+      } else {
+        mb.pushTriN(t.top[i], t.nTop[i], r.top[i], r.nTop[i], r.top[i + 1], r.nTop[i + 1], cT);
+        mb.pushTriN(t.top[i], t.nTop[i], r.top[i + 1], r.nTop[i + 1], t.top[i + 1], t.nTop[i + 1], cT);
+        mb.pushTriN(t.bot[i + 1], t.nBot[i + 1], r.bot[i + 1], r.nBot[i + 1], r.bot[i], r.nBot[i], cB);
+        mb.pushTriN(t.bot[i + 1], t.nBot[i + 1], r.bot[i], r.nBot[i], t.bot[i], t.nBot[i], cB);
+      }
+      // Close outer wingtip airfoil rib cleanly.
+      if (s > 0) {
+        mb.pushQuad(t.top[i], t.bot[i], t.bot[i + 1], t.top[i + 1], cT);
+      } else {
+        mb.pushQuad(t.top[i + 1], t.bot[i + 1], t.bot[i], t.top[i], cT);
+      }
     }
   }
 
-  // Swept canted fin/winglet trapezoid with aerodynamic taper.
-  function addCantedFin(mb, xBase, yBase, zBase, rootLen, dxTip, dyTip, dzTip, tipLen, halfThick, colMain, colTip) {
-    const r0 = [xBase, yBase, zBase];
-    const r1 = [xBase, yBase, zBase + rootLen];
-    const m0 = [xBase + dxTip * 0.84, yBase + dyTip * 0.84, zBase + dzTip * 0.84];
-    const m1 = [xBase + dxTip * 0.84, yBase + dyTip * 0.84, zBase + dzTip * 0.84 + M.lerp(rootLen, tipLen, 0.84)];
-    const t0 = [xBase + dxTip, yBase + dyTip, zBase + dzTip];
-    const t1 = [xBase + dxTip, yBase + dyTip, zBase + dzTip + tipLen];
-    const off = [halfThick, 0, 0];
-    function add(p, k) { return [p[0] + off[0] * k, p[1], p[2]]; }
+  // True NACA-0008 symmetrical airfoil canted vertical tail fin (sculpted aerodynamic section — ZERO flat slab boxes!).
+  function addNacaVerticalFin(mb, side, xBase, yBase, zBase, rootLen, dxTip, dyTip, dzTip, tipLen, thickRoot, thickTip, colMain, colLead, colTip) {
+    const prof = [
+      [0.00, 0.00],
+      [0.10, 0.36],
+      [0.28, 0.50],
+      [0.56, 0.38],
+      [0.82, 0.18],
+      [1.00, 0.02],
+    ];
+    const P = prof.length;
+    const cantAxis = M.vec3Norm([dyTip, -dxTip, 0]); // perpendicular to fin span plane
 
-    function slab(a0, a1, b0, b1, col) {
-      mb.pushQuad(add(a0, 1), add(b0, 1), add(b1, 1), add(a1, 1), col);
-      mb.pushQuad(add(b0, -1), add(a0, -1), add(a1, -1), add(b1, -1), col);
-      mb.pushQuad(add(a0, -1), add(b0, -1), add(b0, 1), add(a0, 1), col);
-      mb.pushQuad(add(a1, 1), add(b1, 1), add(b1, -1), add(a1, -1), [0.18, 0.21, 0.27]);
+    function makeBand(frac) {
+      const x = xBase + dxTip * frac;
+      const y = yBase + dyTip * frac;
+      const z0 = zBase + dzTip * frac;
+      const len = M.lerp(rootLen, tipLen, frac);
+      const th = M.lerp(thickRoot, thickTip, frac);
+      const outP = [], inP = [], nOut = [], nIn = [];
+      for (let i = 0; i < P; i++) {
+        const u = prof[i][0];
+        const w = prof[i][1] * th;
+        outP.push([x + cantAxis[0] * w, y + cantAxis[1] * w, z0 + u * len]);
+        inP.push([x - cantAxis[0] * w, y - cantAxis[1] * w, z0 + u * len]);
+      }
+      for (let i = 0; i < P; i++) {
+        const i0 = Math.max(0, i - 1);
+        const i1 = Math.min(P - 1, i + 1);
+        const dz = (prof[i1][0] - prof[i0][0]) * len || 0.01;
+        const dw = (prof[i1][1] - prof[i0][1]) * th;
+        const nz = -dw / dz;
+        nOut.push(i === 0 ? [0, 0, -1] : M.vec3Norm([cantAxis[0], cantAxis[1], nz]));
+        nIn.push(i === 0 ? [0, 0, -1] : M.vec3Norm([-cantAxis[0], -cantAxis[1], nz]));
+      }
+      return { outP, inP, nOut, nIn };
     }
-    slab(r0, r1, m0, m1, colMain);
-    slab(m0, m1, t0, t1, colTip || colMain);
-    mb.pushQuad(add(t0, -1), add(t1, -1), add(t1, 1), add(t0, 1), colTip || colMain);
+
+    const b0 = makeBand(0.0);
+    const b1 = makeBand(0.80);
+    const b2 = makeBand(1.0);
+
+    function connectBands(a, b, col, leadCol) {
+      for (let i = 0; i < P - 1; i++) {
+        const c = i < 1 ? (leadCol || col) : col;
+        mb.pushTriN(a.outP[i], a.nOut[i], b.outP[i], b.nOut[i], b.outP[i + 1], b.nOut[i + 1], c);
+        mb.pushTriN(a.outP[i], a.nOut[i], b.outP[i + 1], b.nOut[i + 1], a.outP[i + 1], a.nOut[i + 1], c);
+        mb.pushTriN(b.inP[i], b.nIn[i], a.inP[i], a.nIn[i], a.inP[i + 1], a.nIn[i + 1], c);
+        mb.pushTriN(b.inP[i], b.nIn[i], a.inP[i + 1], a.nIn[i + 1], b.inP[i + 1], b.nIn[i + 1], c);
+      }
+      // Close crisp trailing edge.
+      mb.pushQuad(a.outP[P - 1], b.outP[P - 1], b.inP[P - 1], a.inP[P - 1], [0.16, 0.19, 0.25]);
+    }
+
+    connectBands(b0, b1, colMain, colLead);
+    connectBands(b1, b2, colTip || colMain, colTip || colMain);
+    // Close top ECM tip fairing cap.
+    for (let i = 0; i < P - 1; i++) {
+      mb.pushQuad(b2.inP[i], b2.outP[i], b2.outP[i + 1], b2.inP[i + 1], colTip || colMain);
+    }
+  }
+
+  // 16-petal louvered convergent-divergent titanium fighter exhaust nozzle (turkey-feather petals + glowing flameholder ring!).
+  function addLouveredNozzle(tit, body, cx, cy, zStart, rIn, rOut, len, petals) {
+    const N = petals || 16;
+    const zMid = zStart + len * 0.22;
+    const zEnd = zStart + len;
+    const titDark = [0.24, 0.26, 0.31];
+    const titHeat = [0.34, 0.31, 0.38]; // subtle heat-anodized titanium sheen
+    const titInner = [0.12, 0.13, 0.16];
+
+    // Base actuator collar ring.
+    tit.pushTube(cx, cy, zStart, rIn * 1.03, rIn * 1.03, zMid, rIn * 1.01, rIn * 1.01, titHeat, titDark, 24);
+
+    // Individual sculpted overlapping turkey-feather petals!
+    for (let i = 0; i < N; i++) {
+      const a0 = (i / N) * Math.PI * 2;
+      const a1 = ((i + 0.86) / N) * Math.PI * 2; // crisp narrow gap between adjacent petals!
+      const aMid = (a0 + a1) * 0.5;
+      const radialBoost = (i & 1) === 0 ? 1.022 : 0.992; // staggered primary/secondary overlapping leaves
+      const col = (i & 1) === 0 ? titHeat : titDark;
+
+      const r0 = rIn * radialBoost;
+      const r1 = rOut * radialBoost;
+      const p0 = [cx + Math.sin(a0) * r0, cy + Math.cos(a0) * r0, zMid];
+      const p1 = [cx + Math.sin(a1) * r0, cy + Math.cos(a1) * r0, zMid];
+      const p2 = [cx + Math.sin(a1) * r1, cy + Math.cos(a1) * r1, zEnd];
+      const p3 = [cx + Math.sin(a0) * r1, cy + Math.cos(a0) * r1, zEnd];
+      const nOut = M.vec3Norm([Math.sin(aMid), Math.cos(aMid), 0.18]);
+      tit.pushTriN(p0, nOut, p1, nOut, p2, nOut, col);
+      tit.pushTriN(p0, nOut, p2, nOut, p3, nOut, col);
+
+      // Inner metallic nozzle liner.
+      const ri0 = r0 * 0.86;
+      const ri1 = r1 * 0.88;
+      const q0 = [cx + Math.sin(a0) * ri0, cy + Math.cos(a0) * ri0, zMid];
+      const q1 = [cx + Math.sin(a1) * ri0, cy + Math.cos(a1) * ri0, zMid];
+      const q2 = [cx + Math.sin(a1) * ri1, cy + Math.cos(a1) * ri1, zEnd];
+      const q3 = [cx + Math.sin(a0) * ri1, cy + Math.cos(a0) * ri1, zEnd];
+      const nIn = M.vec3Norm([-Math.sin(aMid), -Math.cos(aMid), 0.12]);
+      body.pushTriN(q1, nIn, q0, nIn, q3, nIn, titInner);
+      body.pushTriN(q1, nIn, q3, nIn, q2, nIn, titInner);
+      // Lip thickness cap at aft petal rim.
+      tit.pushQuad(p3, p2, q2, q3, [0.42, 0.44, 0.48]);
+    }
+    // Recessed dark inner turbine / flameholder ring plate.
+    body.pushTube(cx, cy, zStart + 0.12, rIn * 0.82, rIn * 0.82, zStart + 0.24, 0.04, 0.04, [0.06, 0.07, 0.09], [0.05, 0.06, 0.08], 16);
   }
 
   function buildAircraftMeshes() {
-    const bodyWhite = [0.91, 0.93, 0.96];
-    const pearlSilver = [0.76, 0.80, 0.86];
-    const bellySlate = [0.50, 0.55, 0.64];
-    const navyAccent = [0.11, 0.24, 0.44];
-    const alpineOrange = [0.92, 0.34, 0.12];
-    const darkTitanium = [0.22, 0.25, 0.31];
-    const nozzleSteel = [0.14, 0.16, 0.20];
-    const radomeDark = [0.18, 0.21, 0.27];
-    const tireDark = [0.09, 0.10, 0.12];
+    const bodyWhite    = [0.90, 0.92, 0.95];
+    const pearlSilver  = [0.74, 0.78, 0.84];
+    const bellySlate   = [0.46, 0.51, 0.60];
+    const navyAccent   = [0.11, 0.22, 0.40];
+    const alpineOrange = [0.90, 0.32, 0.11];
+    const darkTitanium = [0.24, 0.27, 0.33];
+    const bareTitanium = [0.42, 0.45, 0.52];
+    const chromeSteel  = [0.78, 0.82, 0.88];
+    const radomeDark   = [0.15, 0.18, 0.24];
+    const tireDark     = [0.08, 0.09, 0.11];
+    const cockpitDark  = [0.06, 0.08, 0.11];
 
     const body = makeBuilder();
-
-    // 1. Sleek 24-segment continuous-normal fuselage loft (zero cylinder faceting even up close!).
-    body.pushSmoothLoft(-7.55, 0.03, 0.03, 0.03, -0.02, -6.10, 0.34, 0.27, 0.24, -0.02, radomeDark, radomeDark, radomeDark, 24);
-    body.pushSmoothLoft(-6.10, 0.34, 0.27, 0.24, -0.02, -4.65, 0.64, 0.48, 0.38,  0.00, bodyWhite, bodyWhite, bellySlate, 24);
-    body.pushSmoothLoft(-4.65, 0.64, 0.48, 0.38,  0.00, -2.60, 0.94, 0.66, 0.50,  0.02, bodyWhite, pearlSilver, bellySlate, 24);
-    body.pushSmoothLoft(-2.60, 0.94, 0.66, 0.50,  0.02,  1.45, 1.08, 0.72, 0.55,  0.03, bodyWhite, pearlSilver, bellySlate, 24);
-    body.pushSmoothLoft( 1.45, 1.08, 0.72, 0.55,  0.03,  4.45, 0.82, 0.56, 0.44,  0.02, navyAccent, bodyWhite, darkTitanium, 24);
-    body.pushSmoothLoft( 4.45, 0.82, 0.56, 0.44,  0.02,  6.25, 0.24, 0.16, 0.15,  0.02, darkTitanium, darkTitanium, nozzleSteel, 24);
-
-    // Smooth blended dorsal spine fairing behind the bubble canopy.
-    body.pushSmoothLoft(-0.55, 0.48, 0.32, 0.06, 0.64,  2.20, 0.34, 0.24, 0.05, 0.58, navyAccent, bodyWhite, bodyWhite, 18);
-    body.pushSmoothLoft( 2.20, 0.34, 0.24, 0.05, 0.58,  4.85, 0.12, 0.09, 0.04, 0.42, navyAccent, darkTitanium, darkTitanium, 18);
-
-    // Pitot boom on nose tip.
-    body.pushTube(0, -0.02, -8.18, 0.018, 0.018, -7.45, 0.032, 0.032, pearlSilver, darkTitanium, 8);
-
-    // Contoured cylindrical twin engine nacelles + dark recessed intakes + metallic turkey-feather nozzles.
-    for (const side of [-1, 1]) {
-      const nx = side * 1.12;
-      const ny = -0.04;
-      body.pushTube(nx, ny, -1.25, 0.40, 0.38, -0.95, 0.44, 0.42, alpineOrange, alpineOrange, 14);
-      body.pushTube(nx, ny, -0.95, 0.44, 0.42,  2.85, 0.45, 0.43, pearlSilver, bellySlate, 14);
-      body.pushTube(nx, ny,  2.85, 0.45, 0.43,  4.58, 0.39, 0.38, darkTitanium, darkTitanium, 14);
-      body.pushTube(nx, ny,  4.58, 0.39, 0.38,  5.24, 0.29, 0.29, nozzleSteel, nozzleSteel, 14);
-      // Recessed dark intake throat plug + inner exhaust cavity disc.
-      body.pushTube(nx, ny, -1.28, 0.31, 0.29, -1.16, 0.04, 0.04, [0.04, 0.05, 0.07], [0.04, 0.05, 0.07], 12);
-      body.pushTube(nx, ny,  5.18, 0.24, 0.24,  5.26, 0.03, 0.03, [0.06, 0.07, 0.09], [0.06, 0.07, 0.09], 12);
-    }
-
-    // Blended leading-edge wing-root strakes (LERX) + swept cambered main wings + sleek raked winglets + canted twin tails.
-    for (const side of [-1, 1]) {
-      addSweptAirfoil(body, side, 0.72, -2.55, 2.50, 1.55, -0.95, 1.85, 0.04, 0.02, 0.22, 0.18, bodyWhite, bellySlate, navyAccent);
-      addSweptAirfoil(body, side, 0.92, -0.92, 3.35, 5.20,  1.28, 1.48, 0.02, 0.08, 0.26, 0.14, bodyWhite, bellySlate, pearlSilver);
-      addSweptAirfoil(body, side, 5.20,  1.28, 1.48, 6.26,  1.72, 1.12, 0.08, 0.12, 0.14, 0.08, alpineOrange, [0.68, 0.24, 0.09], alpineOrange);
-
-      // Sleek swept canted wingtip winglet (never a blocky brick!).
-      addCantedFin(body, side * 6.22, 0.10, 1.72, 1.10, side * 0.28, 0.72, 0.52, 0.42, 0.035, alpineOrange, alpineOrange);
-
-      // Raked outward-canted twin vertical tail fins (fighter-grade alpine silhouette).
-      addCantedFin(body, side * 1.16, 0.30, 3.05, 2.05, side * 0.78, 2.15, 1.15, 0.88, 0.055, navyAccent, alpineOrange);
-
-      // Swept cambered horizontal stabilators.
-      addSweptAirfoil(body, side, 0.86, 3.32, 1.78, 3.22, 4.46, 0.86, 0.08, 0.10, 0.15, 0.07, pearlSilver, bellySlate, navyAccent);
-    }
-
-    // 2. Separate glossy reflective bubble canopy glass mesh (24-seg smooth dome with Fresnel sunset sky reflection).
+    const titanium = makeBuilder();
     const canopy = makeBuilder();
-    const glassTint = [0.05, 0.12, 0.22];
-    canopy.pushSmoothLoft(-4.35, 0.12, 0.10, 0.04, 0.46, -3.35, 0.52, 0.56, 0.08, 0.58, glassTint, glassTint, glassTint, 24);
-    canopy.pushSmoothLoft(-3.35, 0.52, 0.56, 0.08, 0.58, -1.55, 0.56, 0.62, 0.08, 0.62, glassTint, glassTint, glassTint, 24);
-    canopy.pushSmoothLoft(-1.55, 0.56, 0.62, 0.08, 0.62, -0.30, 0.42, 0.36, 0.06, 0.64, glassTint, glassTint, glassTint, 24);
-    // Canopy metallic arch frame bow inside body mesh for realism.
-    body.pushSmoothLoft(-3.22, 0.54, 0.58, 0.06, 0.58, -3.10, 0.55, 0.59, 0.06, 0.59, darkTitanium, darkTitanium, darkTitanium, 24);
 
-    // 3. Articulated control surfaces (sleek flush dorsal airbrake only protrudes when deployed!).
-    const aileron = makeBuilder();
-    aileron.pushBox(0, 0, 0.28, 1.24, 0.045, 0.30, alpineOrange);
+    // ---- 1. Continuous 32-Segment 14-Station Spline-Lofted Fighter Fuselage (ZERO cylinder facets, ZERO blunt tailcap!) ----
+    const fuseStations = [
+      { z: -7.82, rx: 0.02, rt: 0.02, rb: 0.02, yOff: -0.04, chine: 0.00, colTop: radomeDark,  colSide: radomeDark,  colBot: radomeDark },
+      { z: -7.25, rx: 0.19, rt: 0.15, rb: 0.14, yOff: -0.04, chine: 0.02, colTop: radomeDark,  colSide: radomeDark,  colBot: radomeDark },
+      { z: -6.30, rx: 0.42, rt: 0.33, rb: 0.28, yOff: -0.02, chine: 0.05, colTop: radomeDark,  colSide: radomeDark,  colBot: radomeDark },
+      { z: -6.12, rx: 0.46, rt: 0.36, rb: 0.30, yOff: -0.02, chine: 0.06, colTop: bodyWhite,   colSide: bodyWhite,   colBot: bellySlate },
+      { z: -4.85, rx: 0.72, rt: 0.52, rb: 0.40, yOff:  0.00, chine: 0.10, colTop: bodyWhite,   colSide: pearlSilver, colBot: bellySlate },
+      { z: -3.40, rx: 0.90, rt: 0.62, rb: 0.46, yOff:  0.02, chine: 0.14, colTop: bodyWhite,   colSide: pearlSilver, colBot: bellySlate },
+      { z: -1.80, rx: 1.06, rt: 0.68, rb: 0.50, yOff:  0.04, chine: 0.16, colTop: bodyWhite,   colSide: pearlSilver, colBot: bellySlate },
+      { z:  0.20, rx: 1.24, rt: 0.72, rb: 0.52, yOff:  0.05, chine: 0.15, colTop: bodyWhite,   colSide: pearlSilver, colBot: bellySlate },
+      { z:  2.10, rx: 1.32, rt: 0.70, rb: 0.50, yOff:  0.05, chine: 0.12, colTop: navyAccent,  colSide: pearlSilver, colBot: bellySlate },
+      { z:  3.55, rx: 1.28, rt: 0.62, rb: 0.46, yOff:  0.04, chine: 0.08, colTop: navyAccent,  colSide: darkTitanium, colBot: darkTitanium },
+      { z:  4.65, rx: 0.56, rt: 0.36, rb: 0.28, yOff:  0.04, chine: 0.04, colTop: darkTitanium, colSide: darkTitanium, colBot: darkTitanium },
+      { z:  5.72, rx: 0.16, rt: 0.11, rb: 0.09, yOff:  0.05, chine: 0.02, colTop: darkTitanium, colSide: darkTitanium, colBot: darkTitanium },
+      { z:  6.15, rx: 0.03, rt: 0.03, rb: 0.03, yOff:  0.05, chine: 0.00, colTop: bareTitanium, colSide: bareTitanium, colBot: bareTitanium },
+    ];
+    body.pushMultiStationLoft(fuseStations, 32, true, true);
 
-    const elevator = makeBuilder();
-    elevator.pushBox(0, 0, 0.24, 0.94, 0.04, 0.26, navyAccent);
+    // Sculpted dorsal spine avionics fairing flowing seamlessly from behind bubble canopy into the beaver-tail!
+    const spineStations = [
+      { z: -0.68, rx: 0.49, rt: 0.36, rb: 0.05, yOff: 0.64, chine: 0.0, colTop: navyAccent,  colSide: bodyWhite,    colBot: bodyWhite },
+      { z:  0.65, rx: 0.45, rt: 0.33, rb: 0.05, yOff: 0.65, chine: 0.0, colTop: navyAccent,  colSide: bodyWhite,    colBot: bodyWhite },
+      { z:  2.35, rx: 0.36, rt: 0.26, rb: 0.04, yOff: 0.60, chine: 0.0, colTop: navyAccent,  colSide: pearlSilver,  colBot: pearlSilver },
+      { z:  4.05, rx: 0.22, rt: 0.16, rb: 0.04, yOff: 0.48, chine: 0.0, colTop: darkTitanium, colSide: darkTitanium, colBot: darkTitanium },
+      { z:  5.45, rx: 0.07, rt: 0.06, rb: 0.03, yOff: 0.24, chine: 0.0, colTop: darkTitanium, colSide: darkTitanium, colBot: darkTitanium },
+    ];
+    body.pushMultiStationLoft(spineStations, 24, false, true);
+
+    // Flush recessed dorsal airbrake bay tucked cleanly INSIDE the spine (zero protrusion when airbrake is retracted!).
+    body.pushBox(0, 0.70, 1.92, 0.30, 0.03, 0.62, cockpitDark);
+
+    // Machined metallic pitot probe & AOA sensors on nose.
+    titanium.pushTube(0, -0.04, -8.52, 0.015, 0.015, -7.76, 0.032, 0.032, chromeSteel, bareTitanium, 10);
+
+    // ---- 2. Blended Twin Engine Nacelles, Canted Supersonic Intakes & 16-Petal Louvered Titanium Exhaust Nozzles ----
+    for (const side of [-1, 1]) {
+      const nx = side * 0.78;
+      const ny = -0.02;
+
+      // Sculpted blended engine nacelle fairing flowing tightly into the aft fuselage (no detached cartoon pipes!).
+      const nacStations = [
+        { z: -2.05, rx: 0.36, rt: 0.34, rb: 0.30, yOff: ny - 0.04, colTop: alpineOrange, colSide: alpineOrange, colBot: alpineOrange },
+        { z: -1.78, rx: 0.44, rt: 0.40, rb: 0.35, yOff: ny - 0.03, colTop: bodyWhite,    colSide: pearlSilver,  colBot: bellySlate },
+        { z:  0.80, rx: 0.50, rt: 0.46, rb: 0.40, yOff: ny,        colTop: bodyWhite,    colSide: pearlSilver,  colBot: bellySlate },
+        { z:  2.95, rx: 0.49, rt: 0.45, rb: 0.41, yOff: ny,        colTop: pearlSilver,  colSide: darkTitanium, colBot: bellySlate },
+        { z:  4.28, rx: 0.45, rt: 0.44, rb: 0.43, yOff: ny,        colTop: bareTitanium, colSide: bareTitanium, colBot: darkTitanium },
+      ];
+      // Build offset nacelle loft at x = nx.
+      const N = 24;
+      const S = nacStations.length;
+      const rings = [], cols = [], norms = [];
+      for (let s = 0; s < S; s++) {
+        const st = nacStations[s];
+        const r = [], c = [];
+        for (let i = 0; i < N; i++) {
+          const ang = (i / N) * Math.PI * 2;
+          const sa = Math.sin(ang), ca = Math.cos(ang);
+          const ry = ca >= 0 ? st.rt : st.rb;
+          r.push([nx + sa * st.rx, st.yOff + ca * ry, st.z]);
+          c.push(ca >= 0 ? lerpCol(st.colSide, st.colTop, ca) : lerpCol(st.colSide, st.colBot, -ca));
+        }
+        rings.push(r); cols.push(c);
+      }
+      for (let s = 0; s < S; s++) {
+        const s0 = Math.max(0, s - 1), s1 = Math.min(S - 1, s + 1);
+        const nr = [];
+        for (let i = 0; i < N; i++) {
+          const i0 = (i - 1 + N) % N, i1 = (i + 1) % N;
+          let n = M.vec3Norm(M.vec3Cross(M.vec3Sub(rings[s][i1], rings[s][i0]), M.vec3Sub(rings[s1][i], rings[s0][i])));
+          if (n[0] * (rings[s][i][0] - nx) + n[1] * (rings[s][i][1] - nacStations[s].yOff) < 0) n = [-n[0], -n[1], -n[2]];
+          nr.push(n);
+        }
+        norms.push(nr);
+      }
+      for (let s = 0; s < S - 1; s++) {
+        const targetB = s === S - 2 ? titanium : body;
+        for (let i = 0; i < N; i++) {
+          const j = (i + 1) % N;
+          targetB.pushTriNC(rings[s][i], norms[s][i], cols[s][i], rings[s][j], norms[s][j], cols[s][j], rings[s + 1][j], norms[s + 1][j], cols[s + 1][j]);
+          targetB.pushTriNC(rings[s][i], norms[s][i], cols[s][i], rings[s + 1][j], norms[s + 1][j], cols[s + 1][j], rings[s + 1][i], norms[s + 1][i], cols[s + 1][i]);
+        }
+      }
+
+      // Recessed dark supersonic intake duct + boundary-layer diverter splitter plate!
+      body.pushTube(nx, ny - 0.04, -2.06, 0.30, 0.28, -1.78, 0.05, 0.05, cockpitDark, cockpitDark, 16);
+      titanium.pushBox(side * 0.42, ny - 0.02, -2.02, 0.03, 0.32, 0.28, bareTitanium);
+
+      // 20-Petal Smooth Louvered Titanium Afterburner Exhaust Nozzle (bare metallic PBR shader, zero close-up faceting!).
+      addLouveredNozzle(titanium, body, nx, ny, 4.28, 0.44, 0.33, 1.06, 20);
+    }
+
+    // ---- 3. True NACA-Airfoil LERX Strakes, Main Swept Wings (Clean Hinge Line), Wingtip Telemetry Rails, Canted Twin Tails & Stabilators ----
+    for (const side of [-1, 1]) {
+      // Swept chined LERX (Leading-Edge Root Extensions) blending smoothly from cockpit sides into wing root!
+      addNacaWingPanel(body, side, 0.64, -3.15, 2.85, 1.48, -1.05, 2.15, 0.08, 0.05, 0.24, 0.20, bodyWhite, bellySlate, navyAccent);
+      // Inner & mid cambered NACA main wing panels ending cleanly at the trailing-edge control-surface hinge line (ZERO Z-fighting with flaps/ailerons!).
+      addNacaWingPanel(body, side, 1.02, -1.05, 3.04, 4.95,  1.22, 1.08, 0.05, 0.08, 0.30, 0.16, bodyWhite, bellySlate, pearlSilver);
+      addNacaWingPanel(body, side, 4.95,  1.22, 1.56, 6.18,  1.70, 1.08, 0.08, 0.10, 0.16, 0.09, alpineOrange, [0.68, 0.22, 0.08], alpineOrange);
+
+      // Sleek fighter wingtip instrumentation rail & aerodynamic telemetry pod (replaces awkward airliner winglet!).
+      titanium.pushBox(side * 6.22, 0.10, 2.26, 0.045, 0.055, 0.84, bareTitanium);
+      body.pushTube(side * 6.26, 0.10, 1.24, 0.03, 0.03, 1.55, 0.075, 0.075, alpineOrange, alpineOrange, 12);
+      body.pushTube(side * 6.26, 0.10, 1.55, 0.075, 0.075, 2.98, 0.075, 0.075, bodyWhite, darkTitanium, 12);
+      titanium.pushTube(side * 6.26, 0.10, 2.98, 0.075, 0.075, 3.22, 0.04, 0.04, bareTitanium, darkTitanium, 12);
+
+      // True NACA-0008 airfoil-section outward-canted twin vertical tails + dorsal root fillet!
+      addNacaVerticalFin(body, side, side * 0.96, 0.36, 2.55, 2.28, side * 0.72, 2.18, 1.18, 0.86, 0.15, 0.07, navyAccent, pearlSilver, alpineOrange);
+      body.pushBox(side * 0.96, 0.42, 3.45, 0.11, 0.14, 1.22, pearlSilver);
+
+      // True NACA-section swept horizontal stabilators ending cleanly at elevator hinge line.
+      addNacaWingPanel(body, side, 0.92, 3.30, 1.44, 3.36, 4.52, 0.56, 0.06, 0.07, 0.16, 0.07, pearlSilver, bellySlate, navyAccent);
+
+      // Under-nacelle canted ventral stability strakes.
+      addNacaVerticalFin(body, side, side * 0.88, -0.34, 2.65, 1.55, side * 0.18, -0.44, 0.42, 0.65, 0.06, 0.03, darkTitanium, darkTitanium, alpineOrange);
+    }
+
+    // ---- 4. 32-Segment Teardrop Reflective Fighter Canopy + Visible 3D Cockpit Interior & Metallic Canopy Bow ----
+    const glassTint = [0.06, 0.11, 0.18];
+    const canopyStations = [
+      { z: -4.48, rx: 0.08, rt: 0.06, rb: 0.02, yOff: 0.46, colTop: glassTint, colSide: glassTint, colBot: glassTint },
+      { z: -3.95, rx: 0.38, rt: 0.38, rb: 0.04, yOff: 0.54, colTop: glassTint, colSide: glassTint, colBot: glassTint },
+      { z: -3.20, rx: 0.54, rt: 0.60, rb: 0.06, yOff: 0.59, colTop: glassTint, colSide: glassTint, colBot: glassTint },
+      { z: -2.20, rx: 0.57, rt: 0.65, rb: 0.06, yOff: 0.62, colTop: glassTint, colSide: glassTint, colBot: glassTint },
+      { z: -1.25, rx: 0.53, rt: 0.56, rb: 0.05, yOff: 0.63, colTop: glassTint, colSide: glassTint, colBot: glassTint },
+      { z: -0.42, rx: 0.44, rt: 0.36, rb: 0.04, yOff: 0.65, colTop: glassTint, colSide: glassTint, colBot: glassTint },
+    ];
+    canopy.pushMultiStationLoft(canopyStations, 32, true, false);
+
+    // Machined dark-titanium canopy windshield arch bow + lower cockpit sill rails (crisp metallic glass framing!).
+    const bowStations = [
+      { z: -3.32, rx: 0.55, rt: 0.61, rb: 0.04, yOff: 0.59, colTop: darkTitanium, colSide: darkTitanium, colBot: darkTitanium },
+      { z: -3.14, rx: 0.56, rt: 0.63, rb: 0.04, yOff: 0.60, colTop: bareTitanium, colSide: bareTitanium, colBot: darkTitanium },
+    ];
+    titanium.pushMultiStationLoft(bowStations, 28, false, false);
+    for (const side of [-1, 1]) {
+      titanium.pushCylBetween([side * 0.52, 0.62, -3.75], [side * 0.48, 0.66, -0.50], 0.036, 0.032, darkTitanium, 8);
+    }
+    // 3D Cockpit interior silhouette inside canopy (ejection seat headrest, yellow/black pull loop, pilot helmet, HUD combiner).
+    body.pushBox(0, 0.80, -1.78, 0.21, 0.26, 0.14, [0.12, 0.14, 0.18]);
+    body.pushBox(0, 1.02, -1.76, 0.16, 0.08, 0.08, [0.92, 0.74, 0.14]);
+    body.pushTube(0, 0.94, -2.08, 0.14, 0.15, -1.86, 0.14, 0.15, [0.84, 0.86, 0.90], [0.16, 0.18, 0.22], 12);
+
+    // ---- 5. Symmetric Swept Articulated Control Surfaces (Zero coplanar Z-fighting with main wing!) ----
+    function buildFlapSide(side) {
+      const mb = makeBuilder();
+      // Local origin at hinge line midpoint (x = side*2.02, y = 0.06, z = 2.12); sweeps cleanly along main-wing trailing edge!
+      addNacaWingPanel(mb, side, -0.88 * side, -0.06, 0.64, 0.88 * side, 0.08, 0.54, 0, 0, 0.14, 0.11, pearlSilver, bellySlate, darkTitanium);
+      return mb.build();
+    }
+    function buildAileronSide(side) {
+      const mb = makeBuilder();
+      // Local origin at outboard hinge midpoint (x = side*3.96, y = 0.07, z = 2.28); matches sweep cleanly with zero overlap!
+      addNacaWingPanel(mb, side, -0.92 * side, -0.06, 0.54, 0.92 * side, 0.08, 0.44, 0, 0, 0.11, 0.08, alpineOrange, [0.68, 0.22, 0.08], darkTitanium);
+      return mb.build();
+    }
+    function buildElevatorSide(side) {
+      const mb = makeBuilder();
+      addNacaWingPanel(mb, side, -1.02 * side, -0.10, 0.48, 1.02 * side, 0.14, 0.34, 0, 0, 0.09, 0.06, navyAccent, bellySlate, darkTitanium);
+      return mb.build();
+    }
+    const flapL = buildFlapSide(-1);
+    const flapR = buildFlapSide(1);
+    const aileronL = buildAileronSide(-1);
+    const aileronR = buildAileronSide(1);
+    const elevatorL = buildElevatorSide(-1);
+    const elevatorR = buildElevatorSide(1);
 
     const airbrake = makeBuilder();
-    airbrake.pushBox(0, 0.02, 0.62, 0.44, 0.032, 0.66, darkTitanium);
-    airbrake.pushBox(0, 0.055, 0.62, 0.36, 0.015, 0.58, navyAccent);
+    // Sculpted beveled dorsal airbrake cowl + chamfered orange-trimmed top shell + dual chrome hydraulic actuators!
+    airbrake.pushBox(0, 0.04, 0.56, 0.34, 0.042, 0.62, darkTitanium);
+    airbrake.pushBox(0, 0.085, 0.56, 0.26, 0.022, 0.52, alpineOrange);
+    airbrake.pushBox(0, 0.01, 0.56, 0.28, 0.022, 0.56, bareTitanium);
+    airbrake.pushCylBetween([-0.14, -0.30, 0.88], [-0.14, 0.01, 0.48], 0.030, 0.026, chromeSteel, 10);
+    airbrake.pushCylBetween([ 0.14, -0.30, 0.88], [ 0.14, 0.01, 0.48], 0.030, 0.026, chromeSteel, 10);
 
-    // 4. Retractable tricycle landing gear (wide-stance main bogies & visible tires during flare/approach).
+    // ---- 6. Detailed Retractable Tricycle Landing Gear (oleo shock struts, chrome pistons, torque links, open gear bay doors, detailed wheels!) ----
     const gear = makeBuilder();
-    gear.pushBox(0, -1.08, -4.05, 0.08, 0.78, 0.08, pearlSilver);
-    gear.pushBox(0, -0.84, -3.86, 0.055, 0.48, 0.055, darkTitanium);
-    gear.pushWheel(0, -1.92, -4.05, 0.32, 0.14, tireDark);
-    for (const side of [-1, 1]) {
-      gear.pushBox(side * 1.88, -1.08, 0.92, 0.095, 0.80, 0.095, pearlSilver);
-      gear.pushBox(side * 1.56, -0.82, 0.92, 0.065, 0.48, 0.065, darkTitanium);
-      gear.pushWheel(side * 2.04, -1.92, 0.92, 0.38, 0.18, tireDark);
+    const gearWhite = [0.84, 0.86, 0.90];
+    const doorRed   = [0.86, 0.20, 0.14];
+
+    // Nose Gear Assembly: upper white oleo cylinder, shiny lower chrome shock piston, diagonal drag brace, torque scissors, open bay doors, twin wheels!
+    gear.pushCylBetween([0, -0.38, -4.18], [0, -1.36, -4.12], 0.085, 0.072, gearWhite, 12);
+    gear.pushCylBetween([0, -1.34, -4.12], [0, -1.86, -4.08], 0.052, 0.052, chromeSteel, 12);
+    gear.pushCylBetween([0, -0.44, -3.52], [0, -1.26, -4.12], 0.044, 0.040, darkTitanium, 10); // diagonal drag strut
+    gear.pushCylBetween([0, -1.22, -4.20], [0, -1.48, -4.34], 0.024, 0.024, darkTitanium, 8);  // torque link upper
+    gear.pushCylBetween([0, -1.48, -4.34], [0, -1.72, -4.18], 0.024, 0.024, darkTitanium, 8);  // torque link lower
+    gear.pushCylBetween([-0.24, -1.86, -4.08], [0.24, -1.86, -4.08], 0.042, 0.042, chromeSteel, 10); // axle
+    gear.pushDetailedWheel(-0.20, -1.86, -4.08, 0.27, 0.095, tireDark, gearWhite);
+    gear.pushDetailedWheel( 0.20, -1.86, -4.08, 0.27, 0.095, tireDark, gearWhite);
+    // Open hinged nose-gear bay doors with red safety edges.
+    for (const s of [-1, 1]) {
+      gear.pushBox(s * 0.34, -0.78, -4.05, 0.028, 0.34, 0.62, bellySlate);
+      gear.pushBox(s * 0.34, -1.12, -4.05, 0.032, 0.024, 0.62, doorRed);
     }
 
-    // 5. Smooth 16-segment dual-core afterburner plume (used only at high throttle / afterburner).
+    // Main Gear Bogies (left & right): canted heavy oleo strut, diagonal A-frame brace, chrome shock cylinder, hydraulic actuator, hinged main door, detailed wheel!
+    for (const side of [-1, 1]) {
+      const topX = side * 1.48;
+      const wheelX = side * 1.94;
+      const zMain = 0.88;
+      gear.pushCylBetween([topX, -0.22, zMain], [wheelX - side * 0.14, -1.32, zMain], 0.105, 0.088, gearWhite, 14);
+      gear.pushCylBetween([wheelX - side * 0.14, -1.30, zMain], [wheelX - side * 0.12, -1.80, zMain], 0.064, 0.064, chromeSteel, 12);
+      gear.pushCylBetween([side * 0.92, -0.44, zMain - 0.16], [wheelX - side * 0.14, -1.24, zMain], 0.052, 0.046, darkTitanium, 10); // side brace
+      gear.pushCylBetween([topX, -0.34, zMain + 0.58], [wheelX - side * 0.14, -1.16, zMain + 0.04], 0.046, 0.042, darkTitanium, 10); // aft drag brace
+      gear.pushCylBetween([wheelX - side * 0.14, -1.80, zMain], [wheelX + side * 0.16, -1.80, zMain], 0.055, 0.055, chromeSteel, 10); // stub axle
+      gear.pushDetailedWheel(wheelX + side * 0.06, -1.80, zMain, 0.39, 0.165, tireDark, gearWhite);
+      // Prominent open hinged main gear bay doors + dark recessed wheel-well cavity flanking each main strut!
+      gear.pushBox(side * 1.48, -0.36, zMain + 0.08, 0.28, 0.08, 0.72, cockpitDark);
+      gear.pushBox(side * 1.16, -0.82, zMain + 0.08, 0.036, 0.48, 0.78, bellySlate);
+      gear.pushBox(side * 1.16, -1.30, zMain + 0.08, 0.042, 0.030, 0.78, doorRed);
+      gear.pushBox(side * 1.76, -0.68, zMain + 0.12, 0.032, 0.36, 0.68, pearlSilver);
+      gear.pushBox(side * 1.76, -1.04, zMain + 0.12, 0.038, 0.028, 0.68, doorRed);
+    }
+
+    // ---- 7. Smooth 16-Segment Dual-Core Afterburner Plume ----
     const burner = makeBuilder();
     const segs = 16;
     const len = 3.0;
-    const r0 = 0.27;
+    const r0 = 0.28;
     for (let i = 0; i < segs; i++) {
       const a0 = (i / segs) * Math.PI * 2;
       const a1 = ((i + 1) / segs) * Math.PI * 2;
@@ -283,29 +653,38 @@
       const p1 = [Math.cos(a1) * r0, Math.sin(a1) * r0, 0];
       const tip = [0, 0, len];
       burner.pushTri(p0, p1, tip, [1.0, 0.56, 0.18]);
-      const c0 = [Math.cos(a0) * r0 * 0.55, Math.sin(a0) * r0 * 0.55, 0.04];
-      const c1 = [Math.cos(a1) * r0 * 0.55, Math.sin(a1) * r0 * 0.55, 0.04];
+      const c0 = [Math.cos(a0) * r0 * 0.52, Math.sin(a0) * r0 * 0.52, 0.04];
+      const c1 = [Math.cos(a1) * r0 * 0.52, Math.sin(a1) * r0 * 0.52, 0.04];
       const cTip = [0, 0, len * 0.52];
       burner.pushTri(c0, c1, cTip, [0.76, 0.94, 1.0]);
     }
 
-    // 6. Compact aerodynamic wingtip nav lights (tiny fin-tip strobe replaces distracting white tailcone cube!).
+    // ---- 8. Wingtip Pod Nav Lights & Fin-Tip Strobe + Nose Landing Taxi Lamp ----
     const navLights = makeBuilder();
-    navLights.pushBox(-6.34, 0.14, 2.08, 0.06, 0.05, 0.10, [1.0, 0.22, 0.14]);
-    navLights.pushBox( 6.34, 0.14, 2.08, 0.06, 0.05, 0.10, [0.18, 1.0, 0.44]);
-    navLights.pushBox( 1.94, 2.46, 4.98, 0.035, 0.035, 0.045, [1.0, 0.96, 0.88]);
+    navLights.pushBox(-6.26, 0.14, 1.88, 0.055, 0.045, 0.11, [1.0, 0.20, 0.14]);
+    navLights.pushBox( 6.26, 0.14, 1.88, 0.055, 0.045, 0.11, [0.16, 1.0, 0.42]);
+    navLights.pushBox( 1.68, 2.52, 4.46, 0.032, 0.032, 0.045, [1.0, 0.96, 0.88]);
 
-    // 7. Smooth-lofted cockpit nose visible ahead of pilot glareshield.
+    // ---- 9. Clean Smooth-Lofted Cockpit View Nose & Pitot Boom (unified with beveled HUD canopy frame — ZERO floating rods/arches!) ----
     const cockpitNose = makeBuilder();
-    cockpitNose.pushSmoothLoft(-7.55, 0.03, 0.03, 0.03, -0.02, -5.80, 0.42, 0.34, 0.30, -0.02, radomeDark, radomeDark, radomeDark, 16);
-    cockpitNose.pushSmoothLoft(-5.80, 0.42, 0.34, 0.30, -0.02, -3.55, 0.84, 0.58, 0.46,  0.00, [0.10, 0.13, 0.19], bodyWhite, pearlSilver, 16);
-    cockpitNose.pushTube(0, -0.02, -8.18, 0.018, 0.018, -7.45, 0.032, 0.032, pearlSilver, darkTitanium, 8);
+    const noseStations = [
+      { z: -7.82, rx: 0.02, rt: 0.02, rb: 0.02, yOff: -0.04, colTop: radomeDark, colSide: radomeDark, colBot: radomeDark },
+      { z: -6.20, rx: 0.44, rt: 0.35, rb: 0.30, yOff: -0.02, colTop: radomeDark, colSide: radomeDark, colBot: radomeDark },
+      { z: -3.55, rx: 0.88, rt: 0.56, rb: 0.46, yOff:  0.00, colTop: [0.09, 0.11, 0.15], colSide: bodyWhite, colBot: pearlSilver },
+    ];
+    cockpitNose.pushMultiStationLoft(noseStations, 24, true, false);
+    cockpitNose.pushTube(0, -0.04, -8.52, 0.015, 0.015, -7.76, 0.032, 0.032, chromeSteel, bareTitanium, 8);
 
     return {
       body: body.build(),
+      titanium: titanium.build(),
       canopy: canopy.build(),
-      aileron: aileron.build(),
-      elevator: elevator.build(),
+      aileronL,
+      aileronR,
+      flapL,
+      flapR,
+      elevatorL,
+      elevatorR,
       airbrake: airbrake.build(),
       gear: gear.build(),
       burner: burner.build(),
@@ -314,7 +693,7 @@
     };
   }
 
-  // Soft wispy wingtip vapor trails (fades cleanly in alpha and widens gently behind wingtips).
+  // Soft wispy wingtip vapor trails (fades cleanly in alpha and widens gently behind wingtip pods).
   function createWingtipTrails(maxPoints) {
     const left = [];
     const right = [];
@@ -333,14 +712,14 @@
           return;
         }
         const tipL = [
-          pos[0] - basis.right[0] * 6.32 + basis.up[0] * 0.22 - basis.forward[0] * 2.15,
-          pos[1] - basis.right[1] * 6.32 + basis.up[1] * 0.22 - basis.forward[1] * 2.15,
-          pos[2] - basis.right[2] * 6.32 + basis.up[2] * 0.22 - basis.forward[2] * 2.15,
+          pos[0] - basis.right[0] * 6.26 + basis.up[0] * 0.10 - basis.forward[0] * 3.15,
+          pos[1] - basis.right[1] * 6.26 + basis.up[1] * 0.10 - basis.forward[1] * 3.15,
+          pos[2] - basis.right[2] * 6.26 + basis.up[2] * 0.10 - basis.forward[2] * 3.15,
         ];
         const tipR = [
-          pos[0] + basis.right[0] * 6.32 + basis.up[0] * 0.22 - basis.forward[0] * 2.15,
-          pos[1] + basis.right[1] * 6.32 + basis.up[1] * 0.22 - basis.forward[1] * 2.15,
-          pos[2] + basis.right[2] * 6.32 + basis.up[2] * 0.22 - basis.forward[2] * 2.15,
+          pos[0] + basis.right[0] * 6.26 + basis.up[0] * 0.10 - basis.forward[0] * 3.15,
+          pos[1] + basis.right[1] * 6.26 + basis.up[1] * 0.10 - basis.forward[1] * 3.15,
+          pos[2] + basis.right[2] * 6.26 + basis.up[2] * 0.10 - basis.forward[2] * 3.15,
         ];
         left.push(tipL);
         right.push(tipR);
