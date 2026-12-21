@@ -717,61 +717,120 @@
     ctx.restore();
   }
 
-  // ---- Cockpit View Canopy Frame & Lower Lit Glass-Cockpit Panel ----
+  // ---- Cockpit View Sculpted Canopy Arch, Combiner Glass & Recessed Lit Glass-Cockpit Panel ----
   function drawCockpitPanel(ctx, w, h, state, papiWhites) {
     const panelTop = Math.round(h * 0.67);
     ctx.save();
 
-    // Swept canopy side struts framing windscreen corners cleanly behind HUD overlays.
-    ctx.strokeStyle = '#101824';
-    ctx.lineWidth = 14;
+    // Subtle sunlit windscreen diagonal reflection sheen + faint HUD combiner glass frame.
+    const glassGrad = ctx.createLinearGradient(w * 0.12, 0, w * 0.88, panelTop);
+    glassGrad.addColorStop(0.0, 'rgba(255, 200, 140, 0.045)');
+    glassGrad.addColorStop(0.45, 'rgba(130, 195, 240, 0.015)');
+    glassGrad.addColorStop(1.0, 'rgba(40, 80, 130, 0.03)');
+    ctx.fillStyle = glassGrad;
+    ctx.fillRect(0, 0, w, panelTop + 30);
+
+    // Sculpted upper-corner fighter canopy arch & thick beveled side pillars (reads as real 3D frame, not flat 2D lines).
+    function drawStrut(xBot, yBot, xTop, yTop, flip) {
+      ctx.beginPath();
+      ctx.moveTo(xBot - flip * 14, yBot);
+      ctx.lineTo(xTop - flip * 10, yTop);
+      ctx.lineTo(xTop + flip * 14, yTop);
+      ctx.lineTo(xBot + flip * 22, yBot);
+      ctx.closePath();
+      const sg = ctx.createLinearGradient(xBot - flip * 14, yBot, xBot + flip * 22, yBot);
+      sg.addColorStop(0.0, '#0a0f18');
+      sg.addColorStop(0.42, '#1c2636');
+      sg.addColorStop(0.76, '#121a28');
+      sg.addColorStop(1.0, '#070b12');
+      ctx.fillStyle = sg;
+      ctx.fill();
+
+      // Sunlit warm-gold inner machined bevel edge.
+      ctx.strokeStyle = flip > 0 ? 'rgba(255, 196, 132, 0.36)' : 'rgba(148, 184, 224, 0.30)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(xBot + flip * 20, yBot);
+      ctx.lineTo(xTop + flip * 13, yTop);
+      ctx.stroke();
+
+      // Subtle machined rivet fasteners along inner canopy frame.
+      ctx.fillStyle = 'rgba(190, 210, 232, 0.28)';
+      for (let i = 1; i <= 7; i++) {
+        const t = i / 8;
+        const rx = M.lerp(xBot + flip * 6, xTop + flip * 3, t);
+        const ry = M.lerp(yBot, yTop, t);
+        ctx.beginPath();
+        ctx.arc(rx, ry, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    drawStrut(6, panelTop + 30, w * 0.088, -4, 1);
+    drawStrut(w - 6, panelTop + 30, w * 0.912, -4, -1);
+
+    // Subtle upper canopy arch shadow bow framing top windscreen corners.
+    ctx.strokeStyle = 'rgba(10, 16, 26, 0.82)';
+    ctx.lineWidth = 10;
     ctx.beginPath();
-    ctx.moveTo(-4, panelTop + 26);
-    ctx.lineTo(w * 0.085, -4);
-    ctx.moveTo(w + 4, panelTop + 26);
-    ctx.lineTo(w * 0.915, -4);
+    ctx.moveTo(w * 0.085, 0);
+    ctx.quadraticCurveTo(w * 0.5, 22, w * 0.915, 0);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 198, 134, 0.25)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.088, 5);
+    ctx.quadraticCurveTo(w * 0.5, 27, w * 0.912, 5);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(140, 175, 215, 0.28)';
-    ctx.lineWidth = 1.8;
+    // Multi-layered contoured brushed-titanium & matte-carbon glareshield console with top sunlit bevel lip.
     ctx.beginPath();
-    ctx.moveTo(4, panelTop + 24);
-    ctx.lineTo(w * 0.092, 0);
-    ctx.moveTo(w - 4, panelTop + 24);
-    ctx.lineTo(w * 0.908, 0);
-    ctx.stroke();
-
-    // Curved matte-carbon cockpit glareshield.
-    ctx.beginPath();
-    ctx.moveTo(0, panelTop + 26);
-    ctx.quadraticCurveTo(w * 0.5, panelTop - 34, w, panelTop + 26);
+    ctx.moveTo(0, panelTop + 30);
+    ctx.quadraticCurveTo(w * 0.5, panelTop - 36, w, panelTop + 30);
     ctx.lineTo(w, h);
     ctx.lineTo(0, h);
     ctx.closePath();
-    const grad = ctx.createLinearGradient(0, panelTop - 20, 0, h);
-    grad.addColorStop(0, '#182232');
-    grad.addColorStop(0.18, '#0f1623');
-    grad.addColorStop(1, '#080d16');
+    const grad = ctx.createLinearGradient(0, panelTop - 28, 0, h);
+    grad.addColorStop(0.0, '#2a3548');
+    grad.addColorStop(0.10, '#1b2434');
+    grad.addColorStop(0.24, '#131b29');
+    grad.addColorStop(0.65, '#0e1522');
+    grad.addColorStop(1.0, '#090e18');
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // Subtle sunlit rim highlight along top of glareshield.
-    ctx.strokeStyle = 'rgba(255, 196, 130, 0.35)';
-    ctx.lineWidth = 2;
+    // Brushed metallic console panel ribs & machined side knee-bolsters (eliminates flat black UI strip look).
+    ctx.strokeStyle = 'rgba(170, 198, 228, 0.10)';
+    ctx.lineWidth = 1;
+    for (let ry = panelTop + 38; ry < h; ry += 8) {
+      ctx.beginPath();
+      ctx.moveTo(0, ry);
+      ctx.lineTo(w, ry);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+    ctx.lineWidth = 9;
     ctx.beginPath();
-    ctx.moveTo(0, panelTop + 26);
-    ctx.quadraticCurveTo(w * 0.5, panelTop - 34, w, panelTop + 26);
+    ctx.moveTo(0, panelTop + 36);
+    ctx.quadraticCurveTo(w * 0.5, panelTop - 26, w, panelTop + 36);
+    ctx.stroke();
+
+    // Warm golden sunlit rim highlight along top edge of glareshield.
+    ctx.strokeStyle = 'rgba(255, 198, 134, 0.50)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, panelTop + 29);
+    ctx.quadraticCurveTo(w * 0.5, panelTop - 37, w, panelTop + 29);
     ctx.stroke();
 
     // Master caution & landing status light strip centered on glareshield.
-    const stripW = 340;
+    const stripW = 348;
     const stripX = (w - stripW) * 0.5;
-    const stripY = panelTop - 4;
-    roundRectPath(ctx, stripX, stripY, stripW, 24, 5);
-    ctx.fillStyle = '#070e18';
+    const stripY = panelTop - 6;
+    roundRectPath(ctx, stripX, stripY, stripW, 25, 5);
+    ctx.fillStyle = '#080e18';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(82, 255, 214, 0.4)';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(155, 188, 224, 0.42)';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
     const pills = [
@@ -781,27 +840,68 @@
       { txt: state.airbrake ? 'SPD BRK' : 'FLAPS OK', on: true, col: state.airbrake ? COL_AMBER : COL_CYAN },
     ];
     for (let i = 0; i < pills.length; i++) {
-      const px = stripX + 6 + i * 83;
-      roundRectPath(ctx, px, stripY + 3, 78, 18, 3);
+      const px = stripX + 7 + i * 85;
+      roundRectPath(ctx, px, stripY + 3.5, 79, 18, 3);
       ctx.fillStyle = pills[i].on ? pills[i].col : 'rgba(255,255,255,0.08)';
       ctx.fill();
       ctx.fillStyle = pills[i].on ? '#041218' : '#6d8290';
       ctx.font = '700 10px Consolas, "Courier New", monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(pills[i].txt, px + 39, stripY + 15);
+      ctx.fillText(pills[i].txt, px + 39.5, stripY + 15.5);
     }
 
-    // Three large backlit Glass-Cockpit MFDs filling the lower panel.
+    // Three recessed 3D-beveled Glass-Cockpit MFDs with machined frames, corner hex screws & softkey bezels.
     const mfdY = panelTop + 30;
     const mfdH = h - mfdY - 14;
-    const totalW = Math.min(920, w * 0.78);
+    const totalW = Math.min(936, w * 0.79);
     const startX = (w - totalW) * 0.5;
-    const gap = 16;
+    const gap = 20;
     const cellW = (totalW - gap * 2) / 3;
+
+    for (let i = 0; i < 3; i++) {
+      const bx = startX + i * (cellW + gap) - 7;
+      roundRectPath(ctx, bx, mfdY - 7, cellW + 14, mfdH + 14, 10);
+      const bGrad = ctx.createLinearGradient(bx, mfdY - 7, bx, mfdY + mfdH + 7);
+      bGrad.addColorStop(0, '#273347');
+      bGrad.addColorStop(0.18, '#172030');
+      bGrad.addColorStop(1, '#0c121c');
+      ctx.fillStyle = bGrad;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(180, 206, 236, 0.30)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Corner machined hex fasteners & perimeter tactile softkey buttons.
+      ctx.fillStyle = 'rgba(195, 215, 238, 0.34)';
+      for (const sx of [bx + 5, bx + cellW + 9]) {
+        for (const sy of [mfdY - 2, mfdY + mfdH + 2]) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.fillStyle = 'rgba(155, 185, 218, 0.42)';
+      for (let b = 0; b < 5; b++) {
+        const kx = bx + 30 + b * ((cellW - 46) / 4);
+        ctx.fillRect(kx, mfdY - 5.5, 13, 3);
+        ctx.fillRect(kx, mfdY + mfdH + 2.5, 13, 3);
+      }
+    }
 
     drawAttitudeGauge(ctx, startX, mfdY, cellW, mfdH, state);
     drawRadarMfd(ctx, startX + cellW + gap, mfdY, cellW, mfdH, state);
     drawEngineMfd(ctx, startX + (cellW + gap) * 2, mfdY, cellW, mfdH, state, papiWhites);
+
+    // Subtle anti-glare diagonal glass reflection sheen across all 3 MFD screens.
+    for (let i = 0; i < 3; i++) {
+      const mx = startX + i * (cellW + gap);
+      const sheen = ctx.createLinearGradient(mx, mfdY, mx + cellW, mfdY + mfdH);
+      sheen.addColorStop(0.0, 'rgba(255, 212, 162, 0.065)');
+      sheen.addColorStop(0.35, 'rgba(180, 220, 255, 0.015)');
+      sheen.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(mx, mfdY, cellW, mfdH);
+    }
     ctx.restore();
   }
 
@@ -838,7 +938,7 @@
     if (state.crashed || state.landed || state.onGround) return;
     const rwy = TERRAIN.isOnRunway(state.pos[0], state.pos[2]);
     const distToThr = -rwy.distToThreshold;
-    const onApproach = state.nextRing >= CFG.RINGS.length - 2 || (distToThr > -480 && distToThr < 950 && Math.abs(rwy.across) < 260);
+    const onApproach = state.nextRing >= CFG.RINGS.length - 2 || (distToThr > -480 && distToThr < 620 && Math.abs(rwy.across) < 180);
     if (!onApproach) return;
 
     const kts = state.speed * CFG.MPS_TO_KTS;
@@ -866,7 +966,7 @@
     const boxW = 336;
     const boxH = 26;
     const bx = (w - boxW) * 0.5;
-    const by = state.cameraMode === 'cockpit' ? Math.round(h * 0.67) - 38 : 92;
+    const by = 92;
     ctx.save();
     roundRectPath(ctx, bx, by, boxW, boxH, 5);
     ctx.fillStyle = 'rgba(6, 14, 24, 0.80)';

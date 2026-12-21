@@ -57,8 +57,8 @@
       trails.clear();
       if (state.speed < 78) return;
       const basis = M.basisFromEuler(state.yaw, state.pitch, state.roll);
-      for (let i = 26; i >= 0; i--) {
-        const back = i * 1.45;
+      for (let i = 14; i >= 0; i--) {
+        const back = i * 1.15;
         const p = [
           state.pos[0] - basis.forward[0] * back,
           state.pos[1] - basis.forward[1] * back,

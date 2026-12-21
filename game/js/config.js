@@ -30,8 +30,9 @@
     ];
   }
 
-  // Sun direction: low golden-hour sun ahead-left of RWY 07 across the fjord.
-  const sunRaw = [0.68, 0.19, -0.71];
+  // Sun direction: ~14.5 deg golden-hour alpine sun pouring down the sunset fjord pass (~33 deg left of RWY 07)
+  // so right flanks, twin peaks, fjord water & RWY 07 blaze in warm gold while left faces hold cool violet-blue shadows.
+  const sunRaw = [0.58, 0.252, -0.774];
   const sunLen = Math.hypot(sunRaw[0], sunRaw[1], sunRaw[2]);
 
   // 8 holographic target rings smoothly tracing the fjord canyon center into RWY 07 final.
@@ -50,9 +51,9 @@
   const PRESETS = {
     1: {
       name: 'Canyon Chase',
-      pos: [-1208, 68, 338],
+      pos: [-1208, 60, 338],
       yaw: 69 * DEG,
-      pitch: -2.0 * DEG,
+      pitch: -2.4 * DEG,
       roll: -12 * DEG,
       speed: 102,
       throttle: 0.62,
@@ -69,10 +70,10 @@
     },
     2: {
       name: 'Cockpit Final RWY 07',
-      pos: approachPoint(260, 34.5),
+      pos: approachPoint(260, 38.5),
       yaw: RWY_HDG_RAD,
-      pitch: -3.2 * DEG,
-      roll: 0.6 * DEG,
+      pitch: -3.6 * DEG,
+      roll: 0.4 * DEG,
       speed: 68,
       throttle: 0.34,
       gearDown: true,
@@ -88,12 +89,12 @@
     },
     3: {
       name: 'Alpine High-Bank Turn',
-      pos: [-395, 92, 56],
+      pos: [-395, 76, 56],
       yaw: 65 * DEG,
-      pitch: 1.8 * DEG,
+      pitch: -0.8 * DEG,
       roll: 34 * DEG,
       speed: 112,
-      throttle: 0.72,
+      throttle: 0.74,
       gearDown: false,
       airbrake: false,
       cameraMode: 'chase',
@@ -107,16 +108,16 @@
     },
     4: {
       name: 'Runway 07 Flare',
-      pos: approachPoint(42, 20.8),
+      pos: approachPoint(-26, 18.2),
       yaw: RWY_HDG_RAD,
-      pitch: -0.6 * DEG,
+      pitch: 1.6 * DEG,
       roll: 0.0,
-      speed: 58,
-      throttle: 0.16,
+      speed: 56,
+      throttle: 0.14,
       gearDown: true,
       airbrake: true,
       cameraMode: 'chase',
-      nextRing: 8, // All rings cleared, flaring cleanly over RWY 07 threshold
+      nextRing: 8, // All rings cleared, flaring cleanly over RWY 07 piano keys & 07 markings
       score: 6450,
       combo: 5,
       fuel: 61,
@@ -139,8 +140,8 @@
       maxX: 1450,
       minZ: -1200,
       maxZ: 1200,
-      gridX: 340,
-      gridZ: 240,
+      gridX: 440,
+      gridZ: 320,
     },
     RUNWAY: {
       name: 'RWY 07',
