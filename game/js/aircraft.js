@@ -625,45 +625,60 @@
     airbrake.pushCylBetween([-0.16, -0.34, 1.02], [-0.16, 0.01, 0.54], 0.036, 0.030, chromeSteel, 10);
     airbrake.pushCylBetween([ 0.16, -0.34, 1.02], [ 0.16, 0.01, 0.54], 0.036, 0.030, chromeSteel, 10);
 
-    // ---- 6. Detailed Retractable Tricycle Landing Gear (oleo shock struts, chrome pistons, scissor torque links, open gear bay doors, detailed wheels!) ----
-    const gear = makeBuilder();
+    // Upper-wing ground spoilers / lift dumpers (hinge up cleanly on touchdown along mid-wing trailing bay).
+    function buildSpoilerSide(side) {
+      const mb = makeBuilder();
+      mb.pushBox(0, 0.022, 0.26, 0.76, 0.018, 0.26, darkTitanium);
+      mb.pushBox(0, 0.002, 0.26, 0.70, 0.010, 0.22, [0.76, 0.24, 0.12]);
+      mb.pushCylBetween([-side * 0.36, -0.08, 0.34], [-side * 0.36, 0.0, 0.18], 0.018, 0.016, chromeSteel, 8);
+      mb.pushCylBetween([ side * 0.36, -0.08, 0.34], [ side * 0.36, 0.0, 0.18], 0.018, 0.016, chromeSteel, 8);
+      return mb.build();
+    }
+    const spoilerL = buildSpoilerSide(-1);
+    const spoilerR = buildSpoilerSide(1);
+
+    // ---- 6. Articulated Retractable Tricycle Landing Gear (telescoping oleo shock struts, chrome pistons, scissor links, open bay doors, wheels!) ----
+    const gearUpper = makeBuilder();
+    const gearNoseLower = makeBuilder();
+    const gearMainLower = makeBuilder();
     const gearWhite = [0.88, 0.90, 0.94];
     const doorRed   = [0.86, 0.20, 0.14];
 
-    // Nose Gear Assembly: upper white oleo cylinder, shiny lower chrome shock piston, diagonal drag brace, torque scissors, open bay doors, twin wheels!
-    gear.pushCylBetween([0, -0.38, -4.18], [0, -1.36, -4.12], 0.090, 0.076, gearWhite, 12);
-    gear.pushCylBetween([0, -1.34, -4.12], [0, -1.86, -4.08], 0.056, 0.056, chromeSteel, 12);
-    gear.pushCylBetween([0, -0.44, -3.52], [0, -1.26, -4.12], 0.046, 0.042, darkTitanium, 10);
-    gear.pushCylBetween([0, -1.22, -4.20], [0, -1.48, -4.34], 0.026, 0.026, darkTitanium, 8);
-    gear.pushCylBetween([0, -1.48, -4.34], [0, -1.72, -4.18], 0.026, 0.026, darkTitanium, 8);
-    gear.pushCylBetween([-0.24, -1.86, -4.08], [0.24, -1.86, -4.08], 0.044, 0.044, chromeSteel, 10);
-    gear.pushDetailedWheel(-0.20, -1.86, -4.08, 0.28, 0.098, tireDark, gearWhite);
-    gear.pushDetailedWheel( 0.20, -1.86, -4.08, 0.28, 0.098, tireDark, gearWhite);
+    // Nose Gear Upper Assembly: white oleo cylinder, diagonal drag brace, upper torque scissor, open bay doors.
+    gearUpper.pushCylBetween([0, -0.38, -4.18], [0, -1.36, -4.12], 0.090, 0.076, gearWhite, 12);
+    gearUpper.pushCylBetween([0, -0.44, -3.52], [0, -1.26, -4.12], 0.046, 0.042, darkTitanium, 10);
+    gearUpper.pushCylBetween([0, -1.22, -4.20], [0, -1.48, -4.34], 0.026, 0.026, darkTitanium, 8);
     for (const s of [-1, 1]) {
-      gear.pushBox(s * 0.34, -0.78, -4.05, 0.028, 0.34, 0.62, bellySlate);
-      gear.pushBox(s * 0.34, -1.12, -4.05, 0.032, 0.024, 0.62, doorRed);
+      gearUpper.pushBox(s * 0.34, -0.78, -4.05, 0.028, 0.34, 0.62, bellySlate);
+      gearUpper.pushBox(s * 0.34, -1.12, -4.05, 0.032, 0.024, 0.62, doorRed);
     }
+    // Nose Gear Lower Telescoping Piston + Lower Scissor + Axle + Twin Wheels.
+    gearNoseLower.pushCylBetween([0, -1.24, -4.12], [0, -1.86, -4.08], 0.056, 0.056, chromeSteel, 12);
+    gearNoseLower.pushCylBetween([0, -1.48, -4.34], [0, -1.72, -4.18], 0.026, 0.026, darkTitanium, 8);
+    gearNoseLower.pushCylBetween([-0.24, -1.86, -4.08], [0.24, -1.86, -4.08], 0.044, 0.044, chromeSteel, 10);
+    gearNoseLower.pushDetailedWheel(-0.20, -1.86, -4.08, 0.28, 0.098, tireDark, gearWhite);
+    gearNoseLower.pushDetailedWheel( 0.20, -1.86, -4.08, 0.28, 0.098, tireDark, gearWhite);
 
-    // Main Gear Bogies (left & right): canted white oleo strut, gleaming chrome shock piston, articulated torque scissors, A-frame braces, open red-rimmed bay doors!
+    // Main Gear Bogies (left & right): upper white oleo & braces + lower telescoping chrome shock piston & main wheels!
     for (const side of [-1, 1]) {
       const topX = side * 1.48;
       const wheelX = side * 1.94;
       const zMain = 0.88;
-      gear.pushCylBetween([topX, -0.22, zMain], [wheelX - side * 0.14, -1.32, zMain], 0.115, 0.094, gearWhite, 14);
-      gear.pushCylBetween([wheelX - side * 0.14, -1.30, zMain], [wheelX - side * 0.12, -1.80, zMain], 0.070, 0.070, chromeSteel, 12);
-      // Articulated scissor torque link on rear of main oleo strut (clearly visible in chase flare shot!).
-      gear.pushCylBetween([wheelX - side * 0.14, -1.16, zMain + 0.09], [wheelX - side * 0.14, -1.44, zMain + 0.24], 0.026, 0.026, gearWhite, 8);
-      gear.pushCylBetween([wheelX - side * 0.14, -1.44, zMain + 0.24], [wheelX - side * 0.13, -1.70, zMain + 0.09], 0.026, 0.026, gearWhite, 8);
-      gear.pushCylBetween([side * 0.92, -0.44, zMain - 0.16], [wheelX - side * 0.14, -1.24, zMain], 0.056, 0.048, gearWhite, 10);
-      gear.pushCylBetween([topX, -0.34, zMain + 0.58], [wheelX - side * 0.14, -1.16, zMain + 0.04], 0.048, 0.044, darkTitanium, 10);
-      gear.pushCylBetween([wheelX - side * 0.14, -1.80, zMain], [wheelX + side * 0.18, -1.80, zMain], 0.058, 0.058, chromeSteel, 10);
-      gear.pushDetailedWheel(wheelX + side * 0.06, -1.80, zMain, 0.40, 0.168, tireDark, gearWhite);
-      // Recessed wheel-well cavity + angled open hinged bay doors with bright red safety trim.
-      gear.pushBox(side * 1.48, -0.36, zMain + 0.08, 0.30, 0.08, 0.74, cockpitDark);
-      gear.pushBox(side * 1.14, -0.86, zMain + 0.08, 0.038, 0.50, 0.80, pearlSilver);
-      gear.pushBox(side * 1.14, -1.36, zMain + 0.08, 0.044, 0.032, 0.80, doorRed);
-      gear.pushBox(side * 1.78, -0.70, zMain + 0.12, 0.034, 0.38, 0.70, pearlSilver);
-      gear.pushBox(side * 1.78, -1.08, zMain + 0.12, 0.040, 0.030, 0.70, doorRed);
+      gearUpper.pushCylBetween([topX, -0.22, zMain], [wheelX - side * 0.14, -1.32, zMain], 0.115, 0.094, gearWhite, 14);
+      gearUpper.pushCylBetween([wheelX - side * 0.14, -1.16, zMain + 0.09], [wheelX - side * 0.14, -1.44, zMain + 0.24], 0.026, 0.026, gearWhite, 8);
+      gearUpper.pushCylBetween([side * 0.92, -0.44, zMain - 0.16], [wheelX - side * 0.14, -1.24, zMain], 0.056, 0.048, gearWhite, 10);
+      gearUpper.pushCylBetween([topX, -0.34, zMain + 0.58], [wheelX - side * 0.14, -1.16, zMain + 0.04], 0.048, 0.044, darkTitanium, 10);
+      gearUpper.pushBox(side * 1.48, -0.36, zMain + 0.08, 0.30, 0.08, 0.74, cockpitDark);
+      gearUpper.pushBox(side * 1.14, -0.86, zMain + 0.08, 0.038, 0.50, 0.80, pearlSilver);
+      gearUpper.pushBox(side * 1.14, -1.36, zMain + 0.08, 0.044, 0.032, 0.80, doorRed);
+      gearUpper.pushBox(side * 1.78, -0.70, zMain + 0.12, 0.034, 0.38, 0.70, pearlSilver);
+      gearUpper.pushBox(side * 1.78, -1.08, zMain + 0.12, 0.040, 0.030, 0.70, doorRed);
+
+      // Lower telescoping chrome piston, lower scissor link, axle & main wheel.
+      gearMainLower.pushCylBetween([wheelX - side * 0.14, -1.20, zMain], [wheelX - side * 0.12, -1.80, zMain], 0.070, 0.070, chromeSteel, 12);
+      gearMainLower.pushCylBetween([wheelX - side * 0.14, -1.44, zMain + 0.24], [wheelX - side * 0.13, -1.70, zMain + 0.09], 0.026, 0.026, gearWhite, 8);
+      gearMainLower.pushCylBetween([wheelX - side * 0.14, -1.80, zMain], [wheelX + side * 0.18, -1.80, zMain], 0.058, 0.058, chromeSteel, 10);
+      gearMainLower.pushDetailedWheel(wheelX + side * 0.06, -1.80, zMain, 0.40, 0.168, tireDark, gearWhite);
     }
 
     // ---- 7. Smooth 16-Segment Dual-Core Afterburner Plume ----
@@ -711,7 +726,11 @@
       elevatorL,
       elevatorR,
       airbrake: airbrake.build(),
-      gear: gear.build(),
+      spoilerL,
+      spoilerR,
+      gearUpper: gearUpper.build(),
+      gearNoseLower: gearNoseLower.build(),
+      gearMainLower: gearMainLower.build(),
       burner: burner.build(),
       navLights: navLights.build(),
       cockpitNose: cockpitNose.build(),
@@ -788,8 +807,121 @@
     };
   }
 
+  // Restrained tire touchdown rubber-smoke & runway friction wisps (billboard puffs anchored at main & nose wheel contact).
+  function createTireSmoke(maxPuffs) {
+    const puffs = [];
+    const cap = maxPuffs || 42;
+    let accum = 0;
+
+    function spawn(worldPos, vel, radius, life, opacity) {
+      if (puffs.length >= cap) puffs.shift();
+      puffs.push({
+        pos: [worldPos[0], worldPos[1], worldPos[2]],
+        vel: [vel[0], vel[1], vel[2]],
+        age: 0,
+        life: life,
+        r0: radius,
+        r1: radius * 2.55,
+        opacity: opacity,
+      });
+    }
+
+    function wheelWorld(pos, basis, localX, localY, localZ) {
+      return [
+        pos[0] + basis.right[0] * localX + basis.up[0] * localY - basis.forward[0] * localZ,
+        pos[1] + basis.right[1] * localX + basis.up[1] * localY - basis.forward[1] * localZ,
+        pos[2] + basis.right[2] * localX + basis.up[2] * localY - basis.forward[2] * localZ,
+      ];
+    }
+
+    return {
+      clear: function () {
+        puffs.length = 0;
+        accum = 0;
+      },
+      update: function (state, basis, dt) {
+        const deckY = global.SKYWARD_CONFIG.RUNWAY.elevation + 0.42;
+        const backVel = [-basis.forward[0] * Math.min(state.speed * 0.22, 10), 0.55, -basis.forward[2] * Math.min(state.speed * 0.22, 10)];
+
+        for (let i = 0; i < state.events.length; i++) {
+          const ev = state.events[i];
+          if (ev.type === 'touchdown') {
+            const strength = M.clamp(ev.intensity || 0.5, 0.25, 1.0);
+            for (const side of [-1, 1]) {
+              const wp = wheelWorld(state.pos, basis, side * 1.98, -2.02, 0.88);
+              wp[1] = deckY;
+              for (let k = 0; k < 4; k++) {
+                const spread = (k - 1.5) * 0.35;
+                spawn(
+                  [wp[0] + basis.right[0] * spread * 0.35, deckY + 0.12 + k * 0.05, wp[2] + basis.right[2] * spread * 0.35],
+                  [backVel[0] + basis.right[0] * side * (0.45 + k * 0.18), 0.45 + k * 0.14, backVel[2] + basis.right[2] * side * (0.45 + k * 0.18)],
+                  0.46 + k * 0.12,
+                  0.78 + k * 0.16,
+                  (0.24 + strength * 0.14) * (1 - k * 0.10)
+                );
+              }
+            }
+          } else if (ev.type === 'nose_touch') {
+            const np = wheelWorld(state.pos, basis, 0, -1.96, -4.08);
+            np[1] = deckY;
+            for (let k = 0; k < 2; k++) {
+              spawn(
+                [np[0], deckY + 0.08, np[2]],
+                [backVel[0] * 0.7 + basis.right[0] * (k === 0 ? -0.35 : 0.35), 0.34, backVel[2] * 0.7 + basis.right[2] * (k === 0 ? -0.35 : 0.35)],
+                0.34,
+                0.56,
+                0.18
+              );
+            }
+          }
+        }
+
+        // Restrained trailing spin-up & braking friction dust while rolling fast on tarmac.
+        if (state.onGround && !state.crashed && (state.touchdownSmoke > 0.08 || (state.brakeForce > 0.45 && state.speed > 28))) {
+          accum += dt * (state.touchdownSmoke > 0.15 ? 24 : 9);
+          while (accum >= 1.0) {
+            accum -= 1.0;
+            const op = state.touchdownSmoke > 0.15 ? (0.14 + state.touchdownSmoke * 0.12) : (0.09 * M.clamp((state.speed - 28) / 30, 0, 1));
+            for (const side of [-1, 1]) {
+              const wp = wheelWorld(state.pos, basis, side * 1.98, -2.02, 0.88);
+              spawn(
+                [wp[0], deckY + 0.10, wp[2]],
+                [backVel[0] * 0.85 + basis.right[0] * side * 0.55, 0.38, backVel[2] * 0.85 + basis.right[2] * side * 0.55],
+                0.42,
+                0.68,
+                op
+              );
+            }
+          }
+        } else {
+          accum = 0;
+        }
+
+        // Integrate active puffs (drag slows drift quickly so smoke lingers naturally over the tire mark).
+        for (let i = puffs.length - 1; i >= 0; i--) {
+          const pf = puffs[i];
+          pf.age += dt;
+          if (pf.age >= pf.life) {
+            puffs.splice(i, 1);
+            continue;
+          }
+          const damp = Math.exp(-dt * 2.8);
+          pf.vel[0] *= damp;
+          pf.vel[2] *= damp;
+          pf.pos[0] += pf.vel[0] * dt;
+          pf.pos[1] += pf.vel[1] * dt;
+          pf.pos[2] += pf.vel[2] * dt;
+        }
+      },
+      getPuffs: function () {
+        return puffs;
+      },
+    };
+  }
+
   global.SKYWARD_AIRCRAFT = {
     buildAircraftMeshes,
     createWingtipTrails,
+    createTireSmoke,
   };
 })(window);

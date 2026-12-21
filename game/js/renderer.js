@@ -1053,6 +1053,20 @@
     }
   `;
 
+  // Soft translucent golden-hour tire touchdown rubber smoke puff shader (reuses HALO_VS billboard).
+  const SMOKE_FS = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform vec4 uColor;
+    void main() {
+      float r2 = dot(vUv, vUv);
+      if (r2 > 1.0) discard;
+      float soft = pow(1.0 - r2, 1.85);
+      float lit = mix(0.80, 1.06, clamp(vUv.y * 0.5 + 0.5, 0.0, 1.0));
+      gl_FragColor = vec4(uColor.rgb * lit, soft * uColor.a);
+    }
+  `;
+
   // ---- 9. Soft Gaussian Wingtip Vapor Trail Shader (feathered edges — ZERO rigid ruler wires!) ----
   const TRAIL_VS = `
     attribute vec3 aPos;
@@ -1191,6 +1205,7 @@
     const cloudProg    = createProgram(gl, CLOUD_VS, CLOUD_FS);
     const emissiveProg = createProgram(gl, EMISSIVE_VS, EMISSIVE_FS);
     const haloProg     = createProgram(gl, HALO_VS, HALO_FS);
+    const smokeProg    = createProgram(gl, HALO_VS, SMOKE_FS);
     const trailProg    = createProgram(gl, TRAIL_VS, TRAIL_FS);
     const shadowProg   = createProgram(gl, SHADOW_VS, SHADOW_FS);
 
@@ -1247,9 +1262,13 @@
       flapR:       uploadStaticMesh(gl, jetRaw.flapR, false),
       elevatorL:   uploadStaticMesh(gl, jetRaw.elevatorL, false),
       elevatorR:   uploadStaticMesh(gl, jetRaw.elevatorR, false),
-      airbrake:    uploadStaticMesh(gl, jetRaw.airbrake, false),
-      gear:        uploadStaticMesh(gl, jetRaw.gear, false),
-      burner:      uploadStaticMesh(gl, jetRaw.burner, false),
+      airbrake:      uploadStaticMesh(gl, jetRaw.airbrake, false),
+      spoilerL:      uploadStaticMesh(gl, jetRaw.spoilerL, false),
+      spoilerR:      uploadStaticMesh(gl, jetRaw.spoilerR, false),
+      gearUpper:     uploadStaticMesh(gl, jetRaw.gearUpper, false),
+      gearNoseLower: uploadStaticMesh(gl, jetRaw.gearNoseLower, false),
+      gearMainLower: uploadStaticMesh(gl, jetRaw.gearMainLower, false),
+      burner:        uploadStaticMesh(gl, jetRaw.burner, false),
       navLights:   uploadStaticMesh(gl, jetRaw.navLights, false),
       cockpitNose: uploadStaticMesh(gl, jetRaw.cockpitNose, false),
     };
@@ -1360,42 +1379,158 @@
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
-    function computeCamera(state, aspect) {
+    const camState = {
+      initialized: false,
+      mode: null,
+      relEye: [0, 0, 0],
+      relTarget: [0, 0, 0],
+      up: [0, 1, 0],
+      trackY: 0,
+      fov: 57,
+      flareLow: 0,
+      rolloutBlend: 0,
+      touchDip: 0,
+      touchDipVel: 0,
+      lastPos: [0, 0, 0],
+    };
+
+    function resetCamera() {
+      camState.initialized = false;
+      camState.touchDip = 0;
+      camState.touchDipVel = 0;
+    }
+
+    function computeCamera(state, aspect, dt) {
+      const stepDt = M.clamp(dt || (1 / 60), 0.004, 0.05);
       const basis = M.basisFromEuler(state.yaw, state.pitch, state.roll);
+
+      // Detect preset reload, mode switch, or teleport so camera snaps cleanly on frame 1.
+      const jumpDist = Math.hypot(
+        state.pos[0] - camState.lastPos[0],
+        state.pos[1] - camState.lastPos[1],
+        state.pos[2] - camState.lastPos[2]
+      );
+      const snap = !camState.initialized || camState.mode !== state.cameraMode || jumpDist > 40;
+
+      // Subtle critically-damped touchdown camera cushion impulse (absorbs landing weight without harsh shake).
+      if (!snap && state.events) {
+        for (let i = 0; i < state.events.length; i++) {
+          const ev = state.events[i];
+          if (ev.type === 'touchdown') {
+            const strength = M.clamp(ev.intensity || 0.45, 0.25, 1.0);
+            camState.touchDipVel -= 0.72 + strength * 0.68;
+          } else if (ev.type === 'nose_touch') {
+            camState.touchDipVel -= 0.28;
+          }
+        }
+      }
+      const dipAcc = -camState.touchDip * 34.0 - camState.touchDipVel * 10.6;
+      camState.touchDipVel += dipAcc * stepDt;
+      camState.touchDip = M.clamp(camState.touchDip + camState.touchDipVel * stepDt, -0.26, 0.10);
+
+      // Gentle speed-attenuated tarmac micro-vibration (decays smoothly as speed^2 during rollout).
+      const rumbleAmt = state.rolloutRumble || 0;
+      const rumbleY = rumbleAmt * (Math.sin(state.time * 43.0) * 0.015 + Math.sin(state.time * 67.0) * 0.009);
+      const rumbleX = rumbleAmt * Math.sin(state.time * 31.0) * 0.008;
+
+      const flareTarget = state.gearDeploy * M.smoothstep(24, 3.5, state.agl);
+      const rolloutTarget = state.onGround ? 1 : 0;
+      if (snap) {
+        camState.flareLow = flareTarget;
+        camState.rolloutBlend = rolloutTarget;
+        camState.touchDip = 0;
+        camState.touchDipVel = 0;
+      } else {
+        camState.flareLow = M.lerp(camState.flareLow, flareTarget, 1 - Math.exp(-stepDt * 3.8));
+        camState.rolloutBlend = M.lerp(camState.rolloutBlend, rolloutTarget, 1 - Math.exp(-stepDt * 2.4));
+      }
+
       let eye, target, up, fovDeg;
       if (state.cameraMode === 'cockpit') {
+        const seatBob = camState.touchDip * 0.16 + rumbleY * 0.45;
         eye = [
-          state.pos[0] + basis.forward[0] * 2.15 + basis.up[0] * 1.08,
-          state.pos[1] + basis.forward[1] * 2.15 + basis.up[1] * 1.08,
-          state.pos[2] + basis.forward[2] * 2.15 + basis.up[2] * 1.08,
+          state.pos[0] + basis.forward[0] * 2.15 + basis.up[0] * (1.08 + seatBob),
+          state.pos[1] + basis.forward[1] * 2.15 + basis.up[1] * (1.08 + seatBob),
+          state.pos[2] + basis.forward[2] * 2.15 + basis.up[2] * (1.08 + seatBob),
         ];
         target = M.vec3Add(eye, M.vec3Scale(basis.forward, 80));
         up = basis.up;
-        fovDeg = 60;
+        const desiredFov = 60 - camState.rolloutBlend * M.smoothstep(48, 8, state.speed) * 2.0;
+        camState.fov = snap ? desiredFov : M.lerp(camState.fov, desiredFov, 1 - Math.exp(-stepDt * 3.4));
+        fovDeg = camState.fov;
       } else {
-        const speedLag = M.clamp((state.speed - 65) * 0.04, 0, 3.2);
-        const flareLow = state.gearDown && state.agl < 22 ? M.smoothstep(22, 6, state.agl) : 0;
-        const distBack = 16.5 + speedLag - flareLow * 1.2;
-        const heightUp = 5.65 - flareLow * 2.10;
-        const rawEye = [
-          state.pos[0] - basis.forward[0] * distBack + basis.up[0] * heightUp * 0.45,
-          state.pos[1] - basis.forward[1] * distBack + heightUp * 0.82,
-          state.pos[2] - basis.forward[2] * distBack + basis.up[2] * heightUp * 0.45,
+        const speedCloseIn = camState.rolloutBlend * M.smoothstep(45, 6, state.speed) * 1.15;
+        const speedLag = M.clamp((state.speed - 65) * 0.04, 0, 3.2) - speedCloseIn;
+        const distBack = 16.5 + speedLag - camState.flareLow * 1.2;
+        const heightUp = 5.65 - camState.flareLow * 2.10 + camState.rolloutBlend * 0.65;
+        const desiredRelEye = [
+          -basis.forward[0] * distBack + basis.up[0] * heightUp * 0.45,
+          -basis.forward[1] * distBack + heightUp * 0.82,
+          -basis.forward[2] * distBack + basis.up[2] * heightUp * 0.45,
         ];
-        const floorY = Math.max(TERRAIN.sampleTerrainHeight(rawEye[0], rawEye[2]), 0) + 3.2;
-        eye = [rawEye[0], Math.max(rawEye[1], floorY), rawEye[2]];
-        target = [
-          state.pos[0] + basis.forward[0] * 26 + basis.up[0] * 0.9,
-          state.pos[1] + basis.forward[1] * 26 + basis.up[1] * 0.9,
-          state.pos[2] + basis.forward[2] * 26 + basis.up[2] * 0.9,
+        const desiredRelTarget = [
+          basis.forward[0] * 26 + basis.up[0] * 0.9,
+          basis.forward[1] * 26 + basis.up[1] * 0.9 - camState.rolloutBlend * 1.35,
+          basis.forward[2] * 26 + basis.up[2] * 0.9,
         ];
-        up = M.vec3Norm([
+        const desiredUp = M.vec3Norm([
           basis.up[0] * 0.34,
           0.66 + basis.up[1] * 0.34,
           basis.up[2] * 0.34,
         ]);
-        fovDeg = 57 + M.clamp((state.speed - 90) * 0.08, 0, 7);
+        const rolloutFovEase = camState.rolloutBlend * M.smoothstep(48, 6, state.speed) * 2.5;
+        const desiredFov = 57 + M.clamp((state.speed - 90) * 0.08, 0, 7) - rolloutFovEase;
+
+        if (snap) {
+          camState.relEye = desiredRelEye;
+          camState.relTarget = desiredRelTarget;
+          camState.up = desiredUp;
+          camState.trackY = state.pos[1];
+          camState.fov = desiredFov;
+        } else {
+          // Softly damp chase offset & vertical tracking during flare/touchdown so transition is silky with zero jump.
+          const offsetRate = M.lerp(9.5, 5.8, Math.max(camState.flareLow, camState.rolloutBlend));
+          const kOff = 1 - Math.exp(-stepDt * offsetRate);
+          const kY = 1 - Math.exp(-stepDt * M.lerp(13.0, 8.0, Math.max(camState.flareLow, camState.rolloutBlend)));
+          const kUp = 1 - Math.exp(-stepDt * 8.5);
+          for (let i = 0; i < 3; i++) {
+            camState.relEye[i] = M.lerp(camState.relEye[i], desiredRelEye[i], kOff);
+            camState.relTarget[i] = M.lerp(camState.relTarget[i], desiredRelTarget[i], kOff);
+            camState.up[i] = M.lerp(camState.up[i], desiredUp[i], kUp);
+          }
+          camState.up = M.vec3Norm(camState.up);
+          camState.trackY = M.lerp(camState.trackY, state.pos[1], kY);
+          camState.fov = M.lerp(camState.fov, desiredFov, 1 - Math.exp(-stepDt * 3.4));
+        }
+
+        const rawEye = [
+          state.pos[0] + camState.relEye[0] + basis.right[0] * rumbleX,
+          camState.trackY + camState.relEye[1] + camState.touchDip + rumbleY,
+          state.pos[2] + camState.relEye[2] + basis.right[2] * rumbleX,
+        ];
+        // Smooth-max floor clearance prevents any hard clamp kink when skimming low over RWY 07 asphalt.
+        const eyeRwy = TERRAIN.isOnRunway(rawEye[0], rawEye[2]);
+        const floorY = eyeRwy.onDeck
+          ? CFG.RUNWAY.elevation + 1.85
+          : Math.max(TERRAIN.sampleTerrainHeight(rawEye[0], rawEye[2]), 0) + 3.2;
+        const diff = rawEye[1] - floorY;
+        const smoothEyeY = floorY + 0.5 * (diff + Math.sqrt(diff * diff + 0.9));
+
+        eye = [rawEye[0], smoothEyeY, rawEye[2]];
+        target = [
+          state.pos[0] + camState.relTarget[0],
+          camState.trackY + camState.relTarget[1] + camState.touchDip * 0.25,
+          state.pos[2] + camState.relTarget[2],
+        ];
+        up = camState.up;
+        fovDeg = camState.fov;
       }
+
+      camState.initialized = true;
+      camState.mode = state.cameraMode;
+      camState.lastPos[0] = state.pos[0];
+      camState.lastPos[1] = state.pos[1];
+      camState.lastPos[2] = state.pos[2];
 
       const fovRad = fovDeg * CFG.DEG;
       const proj = M.mat4Perspective(fovRad, aspect, 0.45, 5800);
@@ -1405,7 +1540,7 @@
       const camRight = M.vec3Norm(M.vec3Cross(camFwd, up));
       const camUp = M.vec3Cross(camRight, camFwd);
       const tanY = Math.tan(fovRad * 0.5);
-      return { eye, target, camFwd, camRight, camUp, tanHalfFov: [tanY * aspect, tanY], vp, basis };
+      return { eye, target, camFwd, camRight, camUp, tanHalfFov: [tanY * aspect, tanY], vp, basis, fovDeg };
     }
 
     function computePapiWhiteCount(pos) {
@@ -1420,7 +1555,7 @@
       return whites;
     }
 
-    function render(state, trails) {
+    function render(state, trails, tireSmoke, dt) {
       const width = canvas.width;
       const height = canvas.height;
       gl.viewport(0, 0, width, height);
@@ -1430,7 +1565,7 @@
       gl.depthFunc(gl.LEQUAL);
       gl.disable(gl.CULL_FACE);
 
-      const cam = computeCamera(state, width / height);
+      const cam = computeCamera(state, width / height, dt);
       const time = state.time;
 
       // 1. Golden-Hour Sunset Sky Dome
@@ -1621,10 +1756,26 @@
           drawLit(jetBuf.airbrake, brkMat, cam.vp, cam.eye, 4.0);
         }
 
-        // Retractable tricycle landing gear (struts, chrome pistons, braces, open bay doors, beveled wheels).
+        // Upper-wing ground spoilers deploy smoothly on main-gear touchdown for aerodynamic braking & lift dump.
+        if ((state.spoilerDeploy || 0) > 0.02) {
+          const spAng = state.spoilerDeploy * 0.82;
+          const spL = M.mat4Multiply(jetMat, M.mat4Multiply(M.mat4Translate(-2.02, 0.17, 1.44), M.mat4FromRotationX(spAng)));
+          const spR = M.mat4Multiply(jetMat, M.mat4Multiply(M.mat4Translate( 2.02, 0.17, 1.44), M.mat4FromRotationX(spAng)));
+          drawLit(jetBuf.spoilerL, spL, cam.vp, cam.eye, 4.0);
+          drawLit(jetBuf.spoilerR, spR, cam.vp, cam.eye, 4.0);
+        }
+
+        // Articulated retractable tricycle landing gear with oleo shock-strut compression travel!
         if (state.gearDeploy > 0.05) {
-          const gMat = M.mat4Multiply(jetMat, M.mat4FromBasis([0, (1 - state.gearDeploy) * 1.1, 0], [1, 0, 0], [0, 1, 0], [0, 0, -1], [1, state.gearDeploy, 1]));
-          drawLit(jetBuf.gear, gMat, cam.vp, cam.eye, 4.0);
+          const extY = (1 - state.gearDeploy) * 1.1;
+          const mainTravel = (state.mainCompression || 0) * 0.34;
+          const noseTravel = (state.noseCompression || 0) * 0.28;
+          const gUpper = M.mat4Multiply(jetMat, M.mat4FromBasis([0, extY, 0], [1, 0, 0], [0, 1, 0], [0, 0, -1], [1, state.gearDeploy, 1]));
+          const gMain  = M.mat4Multiply(jetMat, M.mat4FromBasis([0, extY + mainTravel, 0], [1, 0, 0], [0, 1, 0], [0, 0, -1], [1, state.gearDeploy, 1]));
+          const gNose  = M.mat4Multiply(jetMat, M.mat4FromBasis([0, extY + noseTravel, 0], [1, 0, 0], [0, 1, 0], [0, 0, -1], [1, state.gearDeploy, 1]));
+          drawLit(jetBuf.gearUpper, gUpper, cam.vp, cam.eye, 4.0);
+          drawLit(jetBuf.gearMainLower, gMain, cam.vp, cam.eye, 4.0);
+          drawLit(jetBuf.gearNoseLower, gNose, cam.vp, cam.eye, 4.0);
         }
 
         drawEmissive(jetBuf.navLights, jetMat, cam.vp, [1, 1, 1, 1], time, false);
@@ -1686,13 +1837,45 @@
         }
       }
 
+      // 8b. Restrained Golden-Hour Tire Touchdown Smoke & Friction Wisps
+      if (tireSmoke) {
+        const puffs = tireSmoke.getPuffs();
+        if (puffs.length > 0) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.depthMask(false);
+          gl.useProgram(smokeProg);
+          gl.bindBuffer(gl.ARRAY_BUFFER, skyVbo);
+          const smQuad = gl.getAttribLocation(smokeProg, 'aQuad');
+          gl.enableVertexAttribArray(smQuad);
+          gl.vertexAttribPointer(smQuad, 2, gl.FLOAT, false, 0, 0);
+          gl.uniformMatrix4fv(gl.getUniformLocation(smokeProg, 'uVP'), false, cam.vp);
+          gl.uniform3fv(gl.getUniformLocation(smokeProg, 'uCamRight'), cam.camRight);
+          gl.uniform3fv(gl.getUniformLocation(smokeProg, 'uCamUp'), cam.camUp);
+          const uWorldPos = gl.getUniformLocation(smokeProg, 'uWorldPos');
+          const uColor    = gl.getUniformLocation(smokeProg, 'uColor');
+          const uSize     = gl.getUniformLocation(smokeProg, 'uSize');
+          for (let i = 0; i < puffs.length; i++) {
+            const pf = puffs[i];
+            const t = M.clamp(pf.age / pf.life, 0, 1);
+            const alpha = pf.opacity * M.smoothstep(0, 0.14, t) * (1 - M.smoothstep(0.26, 1.0, t));
+            if (alpha < 0.006) continue;
+            const size = M.lerp(pf.r0, pf.r1, Math.pow(t, 0.72));
+            gl.uniform3fv(uWorldPos, pf.pos);
+            gl.uniform4f(uColor, 0.86, 0.82, 0.77, alpha);
+            gl.uniform1f(uSize, size);
+            gl.drawArrays(gl.TRIANGLES, 0, 6);
+          }
+        }
+      }
+
       gl.depthMask(true);
       gl.disable(gl.BLEND);
 
       return { cam, papiWhites };
     }
 
-    return { render, computePapiWhiteCount };
+    return { render, computePapiWhiteCount, resetCamera };
   }
 
   global.SKYWARD_RENDERER = { createRenderer };

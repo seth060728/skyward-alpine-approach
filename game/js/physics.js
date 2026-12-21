@@ -8,6 +8,10 @@
 
   function createInitialState(presetId) {
     const p = CFG.PRESETS[presetId] || CFG.PRESETS[1];
+    const initFlare = p.gearDown && p.nextRing >= CFG.RINGS.length ? 0.62 : 0;
+    const initAoa = p.gearDown
+      ? M.smoothstep(74, 46, p.speed) * (2.2 * CFG.DEG) + initFlare * (2.5 * CFG.DEG)
+      : 0;
     return {
       presetId: presetId || 1,
       time: 0,
@@ -18,7 +22,7 @@
       pitch: p.pitch,
       roll: p.roll,
       speed: p.speed,
-      vsi: Math.sin(p.pitch) * p.speed,
+      vsi: Math.sin(p.pitch - initAoa) * p.speed,
       agl: 50,
       gLoad: 1.0 / Math.max(Math.cos(p.roll), 0.36),
       throttle: p.throttle,
@@ -26,11 +30,15 @@
       gearDeploy: p.gearDown ? 1 : 0,
       airbrake: p.airbrake,
       airbrakeDeploy: p.airbrake ? 1 : 0,
+      spoilerDeploy: 0,
       cameraMode: p.cameraMode,
       autopilot: p.autopilot,
       controlPitch: 0,
       controlRoll: 0,
       controlYaw: 0,
+      aoa: initAoa,
+      flareBlend: initFlare,
+      apPitchTarget: p.pitch,
       nextRing: p.nextRing,
       ringsCleared: p.nextRing,
       perfectRings: Math.max(0, p.nextRing - 1),
@@ -42,7 +50,19 @@
       skimming: false,
       stalling: false,
       onGround: false,
+      noseOnGround: false,
+      touchdownAge: 0,
+      noseTouchAge: 0,
+      mainCompression: 0,
+      mainCompVel: 0,
+      noseCompression: 0,
+      noseCompVel: 0,
+      sinkOffset: 0,
+      brakeForce: 0,
+      rolloutRumble: 0,
+      touchdownSmoke: 0,
       landed: false,
+      landingReveal: 0,
       landingGrade: null,
       landingSummary: '',
       crashed: false,
@@ -50,6 +70,8 @@
       bannerText: '',
       bannerSub: '',
       bannerTimer: 0,
+      bannerAge: 0,
+      bannerDuration: 2.2,
       bannerColor: '#48f0c8',
       events: [],
     };
@@ -59,7 +81,9 @@
     state.bannerText = text;
     state.bannerSub = sub || '';
     state.bannerColor = color || '#48f0c8';
-    state.bannerTimer = duration || 2.2;
+    state.bannerDuration = duration || 2.2;
+    state.bannerTimer = state.bannerDuration;
+    state.bannerAge = 0;
   }
 
   // Compute active navigation target (next holographic ring, or RWY 07 touchdown zone once all rings cleared).
@@ -76,14 +100,15 @@
   function computeAutopilot(state, dt) {
     const rwy = TERRAIN.isOnRunway(state.pos[0], state.pos[2]);
 
-    // Rollout on runway deck: idle thrust, airbrake deployed, track centerline to full stop.
+    // Rollout on runway deck: idle thrust, spoilers deployed, smooth centerline tracking to full stop.
     if (state.onGround) {
-      state.throttle = 0;
+      state.throttle = M.lerp(state.throttle, 0, 1 - Math.exp(-dt * 4.5));
       state.gearDown = true;
       state.airbrake = true;
-      const alignYaw = CFG.RUNWAY.headingRad + M.clamp(-rwy.across * 0.014, -8 * CFG.DEG, 8 * CFG.DEG);
+      const steerAuthority = M.smoothstep(1.5, 14, state.speed);
+      const alignYaw = CFG.RUNWAY.headingRad + M.clamp(-rwy.across * 0.011, -6 * CFG.DEG, 6 * CFG.DEG);
       const yawErr = M.wrapAngle(alignYaw - state.yaw);
-      return { pitch: 0, roll: 0, yaw: M.clamp(yawErr * 2.2, -0.7, 0.7) };
+      return { pitch: 0, roll: 0, yaw: M.clamp(yawErr * 1.9, -0.55, 0.55) * steerAuthority };
     }
 
     const onFinal = state.nextRing >= CFG.RINGS.length;
@@ -123,6 +148,12 @@
     const yawErr = M.wrapAngle(desiredYaw - state.yaw);
 
     // Phase-scheduled target airspeed, landing gear deployment, and speedbrake control.
+    const deckY = CFG.RUNWAY.elevation + 0.25 + CFG.AIRCRAFT.gearHeight;
+    const hAboveDeck = Math.max(0, state.pos[1] - deckY);
+    const flareZone = onFinal
+      ? M.smoothstep(18.0, 0.0, hAboveDeck) * M.smoothstep(-150, -5, rwy.distToThreshold)
+      : 0;
+
     let targetSpeed = 98;
     if (state.nextRing === 5) {
       targetSpeed = 82;
@@ -133,28 +164,35 @@
       targetSpeed = 60;
       state.gearDown = true;
     } else if (onFinal) {
-      targetSpeed = rwy.distToThreshold > -45 ? 49 : 55;
+      targetSpeed = M.lerp(56, 48, M.smoothstep(-140, 15, rwy.distToThreshold));
       state.gearDown = true;
     }
     state.airbrake = state.speed > targetSpeed + 6 || (onFinal && rwy.distToThreshold > -45);
-    const desiredThrottle = M.clamp(0.22 + (targetSpeed - state.speed) * 0.045, 0.0, 0.92);
-    state.throttle = M.lerp(state.throttle, desiredThrottle, M.clamp(dt * 3.8, 0.03, 0.22));
+    const rawThrottle = M.clamp(0.22 + (targetSpeed - state.speed) * 0.045, 0.0, 0.92);
+    // Smoothly retard thrust toward idle as flare deepens so touchdown energy bleeds cleanly.
+    const desiredThrottle = onFinal ? M.lerp(rawThrottle, 0.04, M.smoothstep(0.18, 0.85, flareZone)) : rawThrottle;
+    state.throttle = M.lerp(state.throttle, desiredThrottle, 1 - Math.exp(-dt * 3.6));
 
-    // Pitch, flare, and bank commands.
+    // Pitch, progressive flare curve, and bank commands.
     let desiredPitch;
     let desiredRoll;
     if (onFinal) {
-      const deckY = CFG.RUNWAY.elevation + 0.25 + CFG.AIRCRAFT.gearHeight;
-      const hAboveDeck = state.pos[1] - deckY;
-      if (rwy.distToThreshold > -95 && hAboveDeck < 16) {
-        // Progressive flare into butter-smooth ~120-260 FPM touchdown on RWY 07.
-        const targetVsi = rwy.distToThreshold < 0
-          ? -M.clamp(Math.max(hAboveDeck - 2.6, 0) * 0.22, 0.4, 1.8)
-          : -M.clamp(hAboveDeck * 0.24, 0.55, 1.9);
-        desiredPitch = M.clamp(Math.asin(M.clamp(targetVsi / Math.max(state.speed, 44), -0.14, 0.10)), -4.5 * CFG.DEG, 3.0 * CFG.DEG);
-        desiredRoll = M.clamp(yawErr * 1.4, -10 * CFG.DEG, 10 * CFG.DEG);
+      const approachFlightPitch = M.clamp(Math.atan2(toTarget[1], horizDist), -6.5 * CFG.DEG, 5.0 * CFG.DEG);
+      if (flareZone > 0.005) {
+        // Exponential flare sink-rate curve: converges smoothly to ~120-190 FPM with a natural nose-up attitude.
+        const overDeck = M.smoothstep(-40, 20, rwy.distToThreshold);
+        const preDeckVsi = -M.clamp(0.75 + Math.max(hAboveDeck - 1.6, 0) * 0.25, 0.68, 2.8);
+        const onDeckVsi = -M.clamp(0.56 + hAboveDeck * 0.22, 0.56, 2.2);
+        const targetVsi = M.lerp(preDeckVsi, onDeckVsi, overDeck);
+        const flareFlightPitch = Math.asin(M.clamp(targetVsi / Math.max(state.speed, 44), -0.14, 0.08));
+        const blendedFlightPitch = M.lerp(approachFlightPitch, flareFlightPitch, flareZone);
+        desiredPitch = M.clamp(blendedFlightPitch + state.aoa, -5.0 * CFG.DEG, 6.2 * CFG.DEG);
+        // Smoothly level wings and align nose onto RWY 07 centerline as wheels approach asphalt.
+        const flareRollGain = M.lerp(1.55, 0.72, flareZone);
+        const maxBank = M.lerp(18, 5, flareZone) * CFG.DEG;
+        desiredRoll = M.clamp(yawErr * flareRollGain, -maxBank, maxBank);
       } else {
-        desiredPitch = M.clamp(Math.atan2(toTarget[1], horizDist), -7 * CFG.DEG, 6 * CFG.DEG);
+        desiredPitch = M.clamp(approachFlightPitch + state.aoa, -7 * CFG.DEG, 6 * CFG.DEG);
         desiredRoll = M.clamp(yawErr * 1.65, -22 * CFG.DEG, 22 * CFG.DEG);
       }
     } else {
@@ -165,16 +203,38 @@
         : M.clamp(yawErr * 1.85, -34 * CFG.DEG, 34 * CFG.DEG);
     }
 
-    const rollCmd = M.clamp((desiredRoll - state.roll) * 2.5, -1, 1);
-    const pitchCmd = M.clamp((desiredPitch - state.pitch) * 3.2, -1, 1);
-    const yawCmd = M.clamp(yawErr * 0.7, -0.45, 0.45);
+    // Smooth autopilot pitch target so attitude transitions never snap or step abruptly.
+    const pitchSmoothRate = onFinal ? 3.8 : 6.0;
+    state.apPitchTarget = M.lerp(state.apPitchTarget, desiredPitch, 1 - Math.exp(-dt * pitchSmoothRate));
+
+    const rollCmd = M.clamp((desiredRoll - state.roll) * 2.4, -1, 1);
+    const pitchCmd = M.clamp((state.apPitchTarget - state.pitch) * 3.0, -1, 1);
+    const yawCmd = M.clamp(yawErr * (onFinal ? 0.85 : 0.7), -0.45, 0.45);
     return { pitch: pitchCmd, roll: rollCmd, yaw: yawCmd };
   }
 
-  // Evaluate RWY 07 landing grade once aircraft slows cleanly on the runway deck.
+  // Critically-damped oleo shock-strut spring update (keeps wheels planted while fuselage cushions impact).
+  function stepOleoSuspension(state, dt) {
+    const mainRest = state.onGround ? 0.28 : 0.0;
+    const mainAcc = (mainRest - state.mainCompression) * 34.0 - state.mainCompVel * 8.6;
+    state.mainCompVel += mainAcc * dt;
+    state.mainCompression = M.clamp(state.mainCompression + state.mainCompVel * dt, 0, 1.0);
+    if (state.mainCompression === 0 && state.mainCompVel < 0) state.mainCompVel = 0;
+
+    const noseRest = (state.onGround && state.noseOnGround) ? 0.24 : 0.0;
+    const noseAcc = (noseRest - state.noseCompression) * 32.0 - state.noseCompVel * 8.4;
+    state.noseCompVel += noseAcc * dt;
+    state.noseCompression = M.clamp(state.noseCompression + state.noseCompVel * dt, 0, 1.0);
+    if (state.noseCompression === 0 && state.noseCompVel < 0) state.noseCompVel = 0;
+
+    state.sinkOffset = state.mainCompression * 0.38 + state.noseCompression * 0.07;
+  }
+
+  // Evaluate RWY 07 landing grade once aircraft settles cleanly into low-speed rollout.
   function finalizeLanding(state, touchdownSinkFpm, touchdownAcross) {
     state.landed = true;
     state.autopilot = false;
+    state.landingReveal = 0;
     const sinkScore = Math.abs(touchdownSinkFpm) < 360 ? 2 : Math.abs(touchdownSinkFpm) < 760 ? 1 : 0;
     const alignScore = Math.abs(touchdownAcross) < 8.0 ? 2 : Math.abs(touchdownAcross) < 15.0 ? 1 : 0;
     const total = sinkScore + alignScore;
@@ -190,11 +250,58 @@
   function stepPhysics(state, input, dt) {
     state.events.length = 0;
     state.time += dt;
-    if (state.bannerTimer > 0) state.bannerTimer = Math.max(0, state.bannerTimer - dt);
+    if (state.bannerTimer > 0) {
+      state.bannerTimer = Math.max(0, state.bannerTimer - dt);
+      state.bannerAge += dt;
+    }
 
-    if (state.crashed || state.landed) {
+    if (state.crashed) {
       state.throttle = Math.max(0, state.throttle - dt * 1.4);
       state.speed = Math.max(0, state.speed - dt * 18);
+      state.rolloutRumble = 0;
+      state.touchdownSmoke = Math.max(0, state.touchdownSmoke - dt * 2.5);
+      return;
+    }
+
+    // After landing grade is awarded, continue silky-smooth rollout to a complete stop (never freeze abruptly!).
+    if (state.landed) {
+      state.landingReveal = M.clamp(state.landingReveal + dt * 1.45, 0, 1);
+      state.touchdownAge += dt;
+      if (state.noseOnGround) state.noseTouchAge += dt;
+      state.throttle = Math.max(0, state.throttle - dt * 2.0);
+      state.airbrake = state.speed > 2.5;
+      state.airbrakeDeploy = M.lerp(state.airbrakeDeploy, state.airbrake ? 1 : 0, 1 - Math.exp(-dt * 4.5));
+      state.spoilerDeploy = M.lerp(state.spoilerDeploy, state.speed > 2.5 ? 1 : 0, 1 - Math.exp(-dt * 4.0));
+      state.roll = M.lerp(state.roll, 0, 1 - Math.exp(-dt * 7.5));
+      state.pitch = M.lerp(state.pitch, 0.35 * CFG.DEG, 1 - Math.exp(-dt * 4.5));
+      if (!state.noseOnGround && state.pitch <= 0.85 * CFG.DEG) {
+        state.noseOnGround = true;
+        state.noseCompVel = 1.6;
+      }
+      stepOleoSuspension(state, dt);
+
+      const rwyNow = TERRAIN.isOnRunway(state.pos[0], state.pos[2]);
+      const steerAuth = M.smoothstep(0.6, 10, state.speed);
+      const alignYaw = CFG.RUNWAY.headingRad + M.clamp(-rwyNow.across * 0.011, -5 * CFG.DEG, 5 * CFG.DEG);
+      state.yaw = M.wrapAngle(state.yaw + M.wrapAngle(alignYaw - state.yaw) * 1.8 * steerAuth * dt);
+
+      const endMargin = CFG.RUNWAY.length * 0.5 - 8 - rwyNow.along;
+      const stopDecel = endMargin < 24 ? 14.0 : (6.5 + state.speed * 0.28);
+      state.speed = Math.max(0, state.speed - stopDecel * dt);
+      if (state.speed > 0.04 && endMargin > 0.5) {
+        const b = M.basisFromEuler(state.yaw, 0, 0);
+        state.pos[0] += b.forward[0] * state.speed * dt;
+        state.pos[2] += b.forward[2] * state.speed * dt;
+      } else {
+        state.speed = 0;
+      }
+      const deckSurface = CFG.RUNWAY.elevation + 0.25;
+      state.pos[1] = deckSurface + CFG.AIRCRAFT.gearHeight - state.sinkOffset;
+      state.vsi = 0;
+      state.agl = Math.max(0, state.pos[1] - deckSurface);
+      const spdFrac = M.clamp(state.speed / 55, 0, 1);
+      state.rolloutRumble = spdFrac * spdFrac * 0.85;
+      state.touchdownSmoke = Math.max(0, state.touchdownSmoke - dt * 2.2);
       return;
     }
 
@@ -203,9 +310,30 @@
     state.prevPos[1] = state.pos[1];
     state.prevPos[2] = state.pos[2];
 
-    // Smooth gear & airbrake actuators.
-    state.gearDeploy = M.lerp(state.gearDeploy, state.gearDown ? 1 : 0, M.clamp(dt * 5.2, 0, 1));
-    state.airbrakeDeploy = M.lerp(state.airbrakeDeploy, state.airbrake ? 1 : 0, M.clamp(dt * 6.5, 0, 1));
+    // Smooth gear, airbrake & ground-spoiler actuators.
+    state.gearDeploy = M.lerp(state.gearDeploy, state.gearDown ? 1 : 0, 1 - Math.exp(-dt * 5.2));
+    state.airbrakeDeploy = M.lerp(state.airbrakeDeploy, state.airbrake ? 1 : 0, 1 - Math.exp(-dt * 6.0));
+    const spoilerTarget = state.onGround ? 1 : 0;
+    state.spoilerDeploy = M.lerp(state.spoilerDeploy, spoilerTarget, 1 - Math.exp(-dt * 6.8));
+    state.touchdownSmoke = Math.max(0, state.touchdownSmoke - dt * 1.9);
+
+    // Pre-query runway geometry for continuous flare envelope & aerodynamic AoA.
+    const rwyPre = TERRAIN.isOnRunway(state.pos[0], state.pos[2]);
+    const deckYPre = CFG.RUNWAY.elevation + 0.25 + CFG.AIRCRAFT.gearHeight;
+    const hAbovePre = Math.max(0, state.pos[1] - deckYPre);
+    const inFlareCorridor = !state.onGround && state.gearDeploy > 0.35 &&
+      rwyPre.distToThreshold > -160 && rwyPre.distToThreshold < CFG.RUNWAY.length + 30 &&
+      Math.abs(rwyPre.across) < 55;
+    const targetFlareBlend = inFlareCorridor
+      ? M.smoothstep(18.0, 0.0, hAbovePre) * M.smoothstep(-145, -5, rwyPre.distToThreshold)
+      : 0;
+    state.flareBlend = M.lerp(state.flareBlend, targetFlareBlend, 1 - Math.exp(-dt * 4.5));
+
+    // Approach & flare aerodynamic angle-of-attack so the jet descends nose-high and kisses mains first!
+    const targetAoa = state.onGround
+      ? 0
+      : state.gearDeploy * M.smoothstep(74, 46, state.speed) * (2.2 * CFG.DEG) + state.flareBlend * (2.5 * CFG.DEG);
+    state.aoa = M.lerp(state.aoa, targetAoa, 1 - Math.exp(-dt * (state.onGround ? 5.0 : 3.8)));
 
     // Resolve pilot controls vs autopilot.
     let cmdPitch = input.pitch;
@@ -219,11 +347,12 @@
       cmdYaw = ap.yaw;
     } else {
       state.throttle = M.clamp(state.throttle + input.throttleDelta * dt * 0.62, 0, 1);
+      state.apPitchTarget = state.pitch;
     }
 
-    state.controlPitch = M.lerp(state.controlPitch, cmdPitch, M.clamp(dt * (Math.abs(cmdPitch) < 0.05 ? 14.0 : 6.0), 0, 1));
-    state.controlRoll = M.lerp(state.controlRoll, cmdRoll, M.clamp(dt * (Math.abs(cmdRoll) < 0.05 ? 14.0 : 6.5), 0, 1));
-    state.controlYaw = M.lerp(state.controlYaw, cmdYaw, M.clamp(dt * 8.0, 0, 1));
+    state.controlPitch = M.lerp(state.controlPitch, cmdPitch, 1 - Math.exp(-dt * (Math.abs(cmdPitch) < 0.05 ? 12.0 : 6.0)));
+    state.controlRoll = M.lerp(state.controlRoll, cmdRoll, 1 - Math.exp(-dt * (Math.abs(cmdRoll) < 0.05 ? 12.0 : 6.5)));
+    state.controlYaw = M.lerp(state.controlYaw, cmdYaw, 1 - Math.exp(-dt * 8.0));
 
     // Fuel consumption (afterburner burns faster, rewarding throttle discipline).
     const ac = CFG.AIRCRAFT;
@@ -243,10 +372,10 @@
 
       const pitchRate = state.controlPitch * 0.88 * authority;
       state.pitch = M.clamp(state.pitch + pitchRate * dt, -34 * CFG.DEG, 38 * CFG.DEG);
-      // Gentle pitch return from steep climbs/dives while holding shallow glideslope trim (-5..+5 deg).
-      if (Math.abs(cmdPitch) < 0.05 && !state.autopilot && Math.abs(state.pitch) > 5 * CFG.DEG) {
-        const trimTarget = Math.sign(state.pitch) * 5 * CFG.DEG;
-        state.pitch = M.lerp(state.pitch, trimTarget, M.clamp(dt * 0.85, 0, 1));
+      // Gentle pitch return from steep climbs/dives while holding shallow glideslope/flare trim (-5..+6 deg).
+      if (Math.abs(cmdPitch) < 0.05 && !state.autopilot && Math.abs(state.pitch) > 6 * CFG.DEG) {
+        const trimTarget = Math.sign(state.pitch) * 6 * CFG.DEG;
+        state.pitch = M.lerp(state.pitch, trimTarget, 1 - Math.exp(-dt * 0.85));
       }
 
       // Coordinated banking turn: banking smoothly swings heading.
@@ -254,42 +383,98 @@
       const rudderTurn = state.controlYaw * 0.52 * authority;
       state.yaw = M.wrapAngle(state.yaw + (bankTurn + rudderTurn) * dt);
       state.gLoad = 1.0 / Math.max(Math.cos(state.roll), 0.36) + state.controlPitch * 1.15;
+      state.brakeForce = M.lerp(state.brakeForce, 0, 1 - Math.exp(-dt * 5.0));
+      state.rolloutRumble = M.lerp(state.rolloutRumble, 0, 1 - Math.exp(-dt * 8.0));
     } else {
-      // On-runway nosewheel steering & rollout deceleration.
-      state.roll = M.lerp(state.roll, 0, dt * 8);
-      state.pitch = M.lerp(state.pitch, 0.6 * CFG.DEG, dt * 6);
-      state.yaw = M.wrapAngle(state.yaw + (state.controlYaw + state.controlRoll * 0.5) * 0.55 * dt);
-      state.gLoad = 1.0;
+      // On-runway progressive derotation (smooth nosewheel lowering), wings-level settle, & centerline steering.
+      state.touchdownAge += dt;
+      if (state.noseOnGround) state.noseTouchAge += dt;
+      state.roll = M.lerp(state.roll, 0, 1 - Math.exp(-dt * 7.5));
+
+      const taxiPitch = 0.35 * CFG.DEG;
+      const holdBack = !state.autopilot && state.speed > 34 ? Math.max(0, state.controlPitch) * 2.2 * CFG.DEG : 0;
+      const derotProgress = M.smoothstep(0.24, 1.45, state.touchdownAge);
+      const startPitch = state.touchdownPitch !== undefined ? state.touchdownPitch : state.pitch;
+      const derotTarget = Math.max(taxiPitch, M.lerp(Math.max(startPitch, taxiPitch), taxiPitch, derotProgress) + holdBack);
+      state.pitch = M.lerp(state.pitch, derotTarget, 1 - Math.exp(-dt * (state.noseOnGround ? 5.5 : 3.6)));
+
+      if (!state.noseOnGround && state.touchdownAge > 0.32 && state.pitch <= 0.85 * CFG.DEG) {
+        state.noseOnGround = true;
+        state.noseTouchAge = 0;
+        state.noseCompVel = 2.6;
+        state.touchdownSmoke = Math.max(state.touchdownSmoke, 0.28);
+        state.events.push({ type: 'nose_touch' });
+      }
+
+      // Smooth speed-scaled nosewheel steering + subtle runway weathervane hold for manual rollout stability.
+      const steerScale = M.smoothstep(0.8, 14, state.speed);
+      const pilotSteer = (state.controlYaw + state.controlRoll * 0.45) * 0.50 * steerScale;
+      let weathervane = 0;
+      if (!state.autopilot && Math.abs(cmdYaw) < 0.05 && Math.abs(cmdRoll) < 0.05) {
+        const hdgDiff = M.wrapAngle(CFG.RUNWAY.headingRad - state.yaw);
+        if (Math.abs(hdgDiff) < 18 * CFG.DEG) {
+          weathervane = hdgDiff * 0.55 * steerScale;
+        }
+      }
+      state.yaw = M.wrapAngle(state.yaw + (pilotSteer + weathervane) * dt);
+      state.gLoad = M.lerp(state.gLoad, 1.0 + state.mainCompVel * 0.08, 1 - Math.exp(-dt * 8.0));
+
+      // Progressive auto-brake ramp-in (gentle during initial derotation, firm once nosewheel & spoilers settle).
+      const brakingAllowed = effectiveThrottle < 0.25 && input.throttleDelta <= 0;
+      const brakeTarget = brakingAllowed
+        ? (state.noseOnGround ? 1.0 : 0.35 + M.smoothstep(0.2, 1.3, state.touchdownAge) * 0.45)
+        : 0;
+      state.brakeForce = M.lerp(state.brakeForce, brakeTarget, 1 - Math.exp(-dt * 2.5));
+
+      const spdNorm = M.clamp(state.speed / 55, 0, 1);
+      state.rolloutRumble = spdNorm * spdNorm * (state.noseOnGround ? 1.0 : 0.62);
     }
 
-    // Longitudinal thrust, drag, airbrake, gear drag, and gravity exchange.
+    // Update oleo strut spring-damper compression every step.
+    stepOleoSuspension(state, dt);
+
+    // Longitudinal thrust, drag, airbrake, spoilers, gear drag, and natural rollout deceleration curve.
     const abBoost = effectiveThrottle > ac.afterburnerThreshold ? 1.28 : 1.0;
     const thrust = effectiveThrottle * ac.maxThrust * abBoost;
     const baseDrag = 0.00175 * state.speed * state.speed;
-    const brakeDrag = state.airbrakeDeploy * (15.5 + 0.0020 * state.speed * state.speed);
-    const gearDrag = state.gearDeploy * 6.5;
+    const brakeDrag = state.airbrakeDeploy * (state.onGround ? (6.8 + 0.0018 * state.speed * state.speed) : (12.5 + 0.0020 * state.speed * state.speed));
+    const spoilerDrag = state.spoilerDeploy * (2.6 + 0.0014 * state.speed * state.speed);
+    const gearDrag = state.gearDeploy * (state.onGround ? 1.8 : 6.0);
     const turnDrag = Math.abs(Math.sin(state.roll)) * 3.8;
-    const groundRollDrag = state.onGround ? (11.5 + state.airbrakeDeploy * 13.0 + (effectiveThrottle < 0.18 ? 6.5 : 0)) : 0;
-    const gravityAccel = state.onGround ? 0 : -CFG.GRAVITY * Math.sin(state.pitch) * 1.35;
+    let groundRollDrag = 0;
+    if (state.onGround) {
+      const highSpdAssist = M.smoothstep(62, 115, state.speed) * 0.55 + M.smoothstep(50, 185, rwyPre.along) * 0.65;
+      const wheelBrake = state.brakeForce * (5.6 + state.speed * 0.050) * (1 + highSpdAssist);
+      groundRollDrag = 1.8 + wheelBrake;
+    }
+    const gravityAccel = state.onGround ? 0 : -CFG.GRAVITY * Math.sin(state.pitch - state.aoa) * 1.35;
 
-    const accel = thrust - baseDrag - brakeDrag - gearDrag - turnDrag - groundRollDrag + gravityAccel;
+    const accel = thrust - baseDrag - brakeDrag - spoilerDrag - gearDrag - turnDrag - groundRollDrag + gravityAccel;
     const minSpd = state.onGround ? 0 : ac.minSpeed;
     state.speed = M.clamp(state.speed + accel * dt, minSpd, ac.maxSpeed);
 
     // Stall detection & nose drop below stall speed in flight.
     state.stalling = !state.onGround && state.speed < ac.stallSpeed && state.agl > 8;
     if (state.stalling) {
-      state.pitch = M.lerp(state.pitch, -14 * CFG.DEG, dt * 1.4);
+      state.pitch = M.lerp(state.pitch, -14 * CFG.DEG, 1 - Math.exp(-dt * 1.4));
     }
 
-    // Advance aircraft position along flight vector.
-    const basis = M.basisFromEuler(state.yaw, state.pitch, state.roll);
+    // Advance aircraft position along flight-path vector (pitch minus approach/flare AoA).
+    const flightPitch = state.onGround ? 0 : (state.pitch - state.aoa);
+    const flightBasis = M.basisFromEuler(state.yaw, flightPitch, state.roll);
     const prevY = state.pos[1];
-    state.pos[0] += basis.forward[0] * state.speed * dt;
+    state.pos[0] += flightBasis.forward[0] * state.speed * dt;
     if (!state.onGround || (state.speed > ac.stallSpeed && input.pitch > 0.35 && state.throttle > 0.6)) {
-      state.pos[1] += basis.forward[1] * state.speed * dt;
+      let dy = flightBasis.forward[1] * state.speed * dt;
+      // Subtle aerodynamic ground-effect cushion over RWY 07 corridor softens manual & AP touchdowns naturally.
+      if (!state.onGround && inFlareCorridor && hAbovePre < 9.5 && dy < 0) {
+        const ge = M.smoothstep(9.5, 0.3, hAbovePre);
+        const cushion = state.autopilot ? 0.14 : 0.22;
+        dy *= (1 - ge * cushion);
+      }
+      state.pos[1] += dy;
     }
-    state.pos[2] += basis.forward[2] * state.speed * dt;
+    state.pos[2] += flightBasis.forward[2] * state.speed * dt;
 
     // Gentle sink when stalling.
     if (state.stalling) {
@@ -357,9 +542,12 @@
     // Contact, Touchdown, Rollout, and Crash Evaluation.
     const gearReady = state.gearDown || state.gearDeploy >= 0.45;
     const wheelClearance = gearReady ? ac.gearHeight : 0.95;
+    const settledDeckY = groundY + ac.gearHeight - state.sinkOffset;
+    const rolloutReady = state.noseOnGround && state.noseTouchAge > 0.35;
+    const nearRunwayEnd = rwy.along > CFG.RUNWAY.length * 0.5 - 24 && state.speed < 34;
     if (state.onGround && rwy.onDeck && state.pos[1] <= groundY + ac.gearHeight + 1.2) {
-      state.pos[1] = groundY + ac.gearHeight;
-      if (state.speed < 20 || (rwy.along > CFG.RUNWAY.length * 0.5 - 12 && state.speed < 34)) {
+      state.pos[1] = settledDeckY;
+      if ((rolloutReady && state.speed < 14) || nearRunwayEnd) {
         finalizeLanding(state, state.touchdownSinkFpm || 180, state.touchdownAcross || 0);
       }
     } else if (state.pos[1] <= groundY + wheelClearance) {
@@ -368,7 +556,7 @@
         const hdgErrDeg = Math.abs(M.wrapAngle(state.yaw - CFG.RUNWAY.headingRad)) * CFG.RAD_TO_DEG;
 
         if (!state.onGround) {
-          // Initial touchdown evaluation with realistic, fair arcade-sim tolerances.
+          // Initial touchdown evaluation with realistic, fair arcade-sim tolerances (manual G-gear tolerance preserved).
           if (!gearReady) {
             state.crashed = true;
             state.integrity = 0;
@@ -389,22 +577,31 @@
             state.events.push({ type: 'crash' });
             return;
           }
-          // Clean touchdown! Auto-spoilers & idle throttle engage unless pilot pushes Shift for go-around.
+          // Clean main-gear touchdown: excite oleo shock absorber, deploy spoilers, hold flare pitch for smooth derotation.
+          const impactNorm = M.clamp(sinkFpm / 750, 0.22, 1.0);
           state.onGround = true;
+          state.touchdownAge = 0;
           state.touchdownSinkFpm = sinkFpm;
           state.touchdownAcross = rwy.across;
+          state.touchdownPitch = M.clamp(state.pitch, 0.35 * CFG.DEG, 7.5 * CFG.DEG);
+          state.noseOnGround = state.pitch <= 0.85 * CFG.DEG;
+          state.noseTouchAge = 0;
+          state.mainCompVel = 3.8 + impactNorm * 5.2;
+          if (state.noseOnGround) state.noseCompVel = 2.4 + impactNorm * 2.2;
+          state.brakeForce = 0;
+          state.touchdownSmoke = 0.55 + impactNorm * 0.45;
           state.airbrake = true;
-          if (input.throttleDelta <= 0) state.throttle = Math.min(state.throttle, 0.08);
+          if (input.throttleDelta <= 0) state.throttle = Math.min(state.throttle, 0.06);
           if (sinkFpm > 720) {
             state.integrity = Math.max(55, state.integrity - Math.round((sinkFpm - 700) * 0.05));
           }
-          pushBanner(state, 'TOUCHDOWN RWY 07', 'AUTO-BRAKE ENGAGED · DECELERATING TO STOP', '#48f0c8', 2.4);
-          state.events.push({ type: 'touchdown' });
+          pushBanner(state, 'TOUCHDOWN RWY 07', 'SPOILERS DEPLOYED · SMOOTH ROLLOUT', '#48f0c8', 2.0);
+          state.events.push({ type: 'touchdown', sinkFpm, intensity: impactNorm });
         }
 
-        state.pos[1] = groundY + ac.gearHeight;
-        // Complete landing once rolled out below 20 m/s (or gently arrest near runway end).
-        if (state.onGround && (state.speed < 20 || (rwy.along > CFG.RUNWAY.length * 0.5 - 12 && state.speed < 34))) {
+        state.pos[1] = groundY + ac.gearHeight - state.sinkOffset;
+        // Complete landing once nosewheel settles & speed drops smoothly below 14 m/s (or gently arrested near runway end).
+        if (state.onGround && ((state.noseOnGround && state.noseTouchAge > 0.35 && state.speed < 14) || nearRunwayEnd)) {
           finalizeLanding(state, state.touchdownSinkFpm || 180, state.touchdownAcross || 0);
         }
       } else {

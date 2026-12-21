@@ -110,7 +110,7 @@
       name: 'Runway 07 Flare',
       pos: approachPoint(22, 18.8),
       yaw: RWY_HDG_RAD,
-      pitch: -0.7 * DEG,
+      pitch: 1.4 * DEG,
       roll: 0.0,
       speed: 55,
       throttle: 0.14,

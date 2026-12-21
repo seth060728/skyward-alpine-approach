@@ -945,14 +945,27 @@
     ctx.restore();
   }
 
-  // ---- Center Event Banner (Ring Perfect / Touchdown Grade / Crash Cause) ----
+  // ---- Center Event Banner (Smooth Ease-Out Fade & Slide for Ring / Touchdown / Landing Grade / Crash) ----
   function drawBanner(ctx, w, h, state) {
     if (state.bannerTimer <= 0 && !state.crashed && !state.landed) return;
-    const y = state.cameraMode === 'cockpit' ? h * 0.16 : h * 0.18;
+    let reveal = 1.0;
+    if (state.landed) {
+      const t = M.clamp(state.landingReveal || 0, 0, 1);
+      reveal = 1 - Math.pow(1 - t, 3);
+    } else {
+      const fadeIn = M.smoothstep(0, 0.28, state.bannerAge || 0.28);
+      const fadeOut = state.crashed ? 1.0 : M.smoothstep(0, 0.42, state.bannerTimer);
+      reveal = fadeIn * fadeOut;
+    }
+    if (reveal <= 0.01) return;
+
+    const baseY = state.cameraMode === 'cockpit' ? Math.max(146, h * 0.205) : Math.max(146, h * 0.205);
+    const y = baseY + (1 - reveal) * 12;
     const bw = 460;
     const bh = 62;
     const bx = (w - bw) * 0.5;
     ctx.save();
+    ctx.globalAlpha = reveal;
     roundRectPath(ctx, bx, y, bw, bh, 10);
     ctx.fillStyle = 'rgba(7, 15, 26, 0.86)';
     ctx.fill();
@@ -973,34 +986,42 @@
     ctx.restore();
   }
 
-  // ---- RWY 07 Glideslope, Gear & Flare Approach Guidance Strip ----
+  // ---- RWY 07 Glideslope, Gear, Flare & Rollout Guidance Strip ----
   function drawApproachAssist(ctx, w, h, state, papiWhites) {
-    if (state.crashed || state.landed || state.onGround) return;
+    if (state.crashed || state.landed) return;
     const rwy = TERRAIN.isOnRunway(state.pos[0], state.pos[2]);
-    const distToThr = -rwy.distToThreshold;
-    const onApproach = state.nextRing >= CFG.RINGS.length - 2 || (distToThr > -480 && distToThr < 620 && Math.abs(rwy.across) < 180);
-    if (!onApproach) return;
-
-    const kts = state.speed * CFG.MPS_TO_KTS;
-    const aglM = state.pos[1] - (CFG.RUNWAY.elevation + 0.25);
     let cue = 'ON GLIDESLOPE · 2W/2R';
     let col = '#48f0a0';
 
-    if (!state.gearDown && distToThr < 620) {
-      cue = 'LOWER LANDING GEAR [G]';
-      col = COL_WARN;
-    } else if (rwy.distToThreshold > -110 && aglM < 16) {
-      cue = aglM < 8 ? 'FLARE NOW · PULL NOSE UP [S] · IDLE' : 'HOLD GLIDESLOPE · PREPARE FLARE';
+    if (state.onGround) {
+      if (!rwy.onDeck) return;
+      cue = state.noseOnGround
+        ? 'NOSEWHEEL DOWN · AUTO-BRAKE DECELERATING'
+        : 'MAIN WHEELS DOWN · SPOILERS · LOWERING NOSE';
       col = '#52ffd6';
-    } else if (kts > 155 && distToThr < 520) {
-      cue = 'SLOW TO APPROACH SPD (<140 KTS) [CTRL / B]';
-      col = COL_AMBER;
-    } else if (papiWhites >= 3) {
-      cue = 'GLIDESLOPE HIGH · DESCEND GENTLY';
-      col = COL_AMBER;
-    } else if (papiWhites <= 1) {
-      cue = 'GLIDESLOPE LOW · PULL UP SLIGHTLY';
-      col = COL_AMBER;
+    } else {
+      const distToThr = -rwy.distToThreshold;
+      const onApproach = state.nextRing >= CFG.RINGS.length - 2 || (distToThr > -480 && distToThr < 620 && Math.abs(rwy.across) < 180);
+      if (!onApproach) return;
+
+      const kts = state.speed * CFG.MPS_TO_KTS;
+      const aglM = state.pos[1] - (CFG.RUNWAY.elevation + 0.25);
+      if (!state.gearDown && distToThr < 620) {
+        cue = 'LOWER LANDING GEAR [G]';
+        col = COL_WARN;
+      } else if (rwy.distToThreshold > -110 && aglM < 16) {
+        cue = aglM < 8 ? 'FLARE NOW · PULL NOSE UP [S] · IDLE' : 'HOLD GLIDESLOPE · PREPARE FLARE';
+        col = '#52ffd6';
+      } else if (kts > 155 && distToThr < 520) {
+        cue = 'SLOW TO APPROACH SPD (<140 KTS) [CTRL / B]';
+        col = COL_AMBER;
+      } else if (papiWhites >= 3) {
+        cue = 'GLIDESLOPE HIGH · DESCEND GENTLY';
+        col = COL_AMBER;
+      } else if (papiWhites <= 1) {
+        cue = 'GLIDESLOPE LOW · PULL UP SLIGHTLY';
+        col = COL_AMBER;
+      }
     }
 
     const boxW = 336;

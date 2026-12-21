@@ -33,6 +33,7 @@
     const hud = HUD.createHud(hudCanvas);
     const audio = AUDIO.createAudioEngine();
     const trails = AIRCRAFT.createWingtipTrails(44);
+    const tireSmoke = AIRCRAFT.createTireSmoke(42);
 
     const urlPreset = parsePresetParam();
     let state = PHYS.createInitialState(urlPreset || 1);
@@ -83,6 +84,8 @@
     function loadPreset(id) {
       state = PHYS.createInitialState(id);
       seedTrails();
+      tireSmoke.clear();
+      renderer.resetCamera();
       if (statusPill) {
         if (urlPreset) statusPill.classList.add('hidden');
         else statusPill.classList.remove('hidden');
@@ -174,7 +177,9 @@
     }
 
     // Expose read-only telemetry hook for automated play-testing verification.
+    let lastCamInfo = null;
     global.__SKYWARD_STATE__ = function () { return state; };
+    global.__SKYWARD_CAM__ = function () { return lastCamInfo; };
 
     let lastTs = performance.now();
     function frame(ts) {
@@ -184,16 +189,19 @@
       PHYS.stepPhysics(state, sampleInput(), dt);
       const basis = M.basisFromEuler(state.yaw, state.pitch, state.roll);
       trails.push(state.pos, basis, !state.onGround && !state.crashed && state.speed > 86);
+      tireSmoke.update(state, basis, dt);
       audio.update(state, dt);
 
-      const renderInfo = renderer.render(state, trails);
+      const renderInfo = renderer.render(state, trails, tireSmoke, dt);
+      lastCamInfo = renderInfo ? renderInfo.cam : null;
       hud.render(state, renderInfo, mouseStick);
       global.requestAnimationFrame(frame);
     }
 
     // Render one immediate settled frame on boot, then run real-time rAF loop.
     PHYS.stepPhysics(state, sampleInput(), 1 / 60);
-    const firstInfo = renderer.render(state, trails);
+    const firstInfo = renderer.render(state, trails, tireSmoke, 1 / 60);
+    lastCamInfo = firstInfo ? firstInfo.cam : null;
     hud.render(state, firstInfo, mouseStick);
     global.requestAnimationFrame(frame);
   }
