@@ -6,18 +6,23 @@
   const M = global.SKYWARD_MATH;
   const TERRAIN = global.SKYWARD_TERRAIN;
 
-  function createInitialState(presetId) {
+  function createInitialState(presetId, weatherOverride) {
     const p = CFG.PRESETS[presetId] || CFG.PRESETS[1];
+    const weather = (weatherOverride && CFG.WEATHERS[weatherOverride])
+      ? weatherOverride
+      : (p.weather || 'sunset');
     const initFlare = p.gearDown && p.nextRing >= CFG.RINGS.length ? 0.62 : 0;
     const initAoa = p.gearDown
       ? M.smoothstep(74, 46, p.speed) * (2.2 * CFG.DEG) + initFlare * (2.5 * CFG.DEG)
       : 0;
     return {
       presetId: presetId || 1,
+      weather,
       time: 0,
       sortieTime: 0,
       pos: [p.pos[0], p.pos[1], p.pos[2]],
       prevPos: [p.pos[0], p.pos[1], p.pos[2]],
+      flightTrail: [[p.pos[0], p.pos[2]]],
       yaw: p.yaw,
       pitch: p.pitch,
       roll: p.roll,
@@ -476,6 +481,16 @@
     }
     state.pos[2] += flightBasis.forward[2] * state.speed * dt;
 
+    // Record breadcrumb track for tactical topographic minimap (every ~28m, capped at 96 points).
+    const tr = state.flightTrail;
+    if (tr) {
+      const last = tr[tr.length - 1];
+      if (!last || Math.hypot(state.pos[0] - last[0], state.pos[2] - last[1]) > 28) {
+        tr.push([state.pos[0], state.pos[2]]);
+        if (tr.length > 96) tr.shift();
+      }
+    }
+
     // Gentle sink when stalling.
     if (state.stalling) {
       state.pos[1] -= (ac.stallSpeed - state.speed) * 0.35 * dt;
@@ -634,5 +649,6 @@
     createInitialState,
     getActiveTarget,
     stepPhysics,
+    pushBanner,
   };
 })(window);

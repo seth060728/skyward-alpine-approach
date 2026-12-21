@@ -291,8 +291,10 @@
     const cy = state.cameraMode === 'cockpit' ? h * 0.37 : h * 0.43;
     const pitchDeg = state.pitch * CFG.RAD_TO_DEG;
     const pxPerDeg = 6.2;
+    const landedDim = state.landed && state.speed < 2.5 ? 0.30 : 1.0;
 
     ctx.save();
+    ctx.globalAlpha = landedDim;
     ctx.beginPath();
     ctx.rect(cx - 190, cy - 125, 380, 250);
     ctx.clip();
@@ -340,6 +342,7 @@
 
     // Fixed boresight reticle + velocity vector symbol.
     ctx.save();
+    ctx.globalAlpha = landedDim;
     ctx.strokeStyle = COL_HUD;
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -434,10 +437,10 @@
       ctx.fillText(`COMBO x${state.combo}`, 142, 82);
     }
 
-    // Top-right systems panel.
-    const rx = w - 236;
-    roundRectPath(ctx, rx, 18, 218, 78, 8);
-    ctx.fillStyle = 'rgba(7, 15, 26, 0.66)';
+    // Top-right systems panel (Fuel, Hull, Gear/Brk/View + live Weather mode [T]).
+    const rx = w - 244;
+    roundRectPath(ctx, rx, 18, 226, 98, 8);
+    ctx.fillStyle = 'rgba(7, 15, 26, 0.68)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(82, 255, 214, 0.38)';
     ctx.lineWidth = 1.2;
@@ -446,48 +449,124 @@
     ctx.font = '700 11px Consolas, "Courier New", monospace';
     ctx.textAlign = 'left';
     ctx.fillStyle = state.fuel < 22 ? COL_WARN : COL_HUD;
-    ctx.fillText(`FUEL ${Math.round(state.fuel)}%`, rx + 12, 38);
+    ctx.fillText(`FUEL ${Math.round(state.fuel)}%`, rx + 12, 37);
     ctx.fillStyle = 'rgba(255,255,255,0.14)';
-    ctx.fillRect(rx + 92, 29, 112, 9);
+    ctx.fillRect(rx + 94, 28, 118, 9);
     ctx.fillStyle = state.fuel < 22 ? COL_WARN : COL_HUD;
-    ctx.fillRect(rx + 92, 29, 112 * M.clamp(state.fuel / 100, 0, 1), 9);
+    ctx.fillRect(rx + 94, 28, 118 * M.clamp(state.fuel / 100, 0, 1), 9);
 
     ctx.fillStyle = state.integrity < 60 ? COL_AMBER : '#b7f5e8';
-    ctx.fillText(`HULL ${Math.round(state.integrity)}%`, rx + 12, 58);
+    ctx.fillText(`HULL ${Math.round(state.integrity)}%`, rx + 12, 56);
     ctx.fillStyle = 'rgba(255,255,255,0.14)';
-    ctx.fillRect(rx + 92, 49, 112, 9);
+    ctx.fillRect(rx + 94, 47, 118, 9);
     ctx.fillStyle = state.integrity < 60 ? COL_WARN : '#48d1ff';
-    ctx.fillRect(rx + 92, 49, 112 * M.clamp(state.integrity / 100, 0, 1), 9);
+    ctx.fillRect(rx + 94, 47, 118 * M.clamp(state.integrity / 100, 0, 1), 9);
 
     // Status LED pills: GEAR, BRK, VIEW.
-    function drawLed(lx, ly, txt, active, activeCol) {
-      roundRectPath(ctx, lx, ly, 60, 18, 4);
+    function drawLed(lx, ly, lw, txt, active, activeCol) {
+      roundRectPath(ctx, lx, ly, lw, 18, 4);
       ctx.fillStyle = active ? activeCol : 'rgba(255,255,255,0.08)';
       ctx.fill();
       ctx.fillStyle = active ? '#041218' : '#7ea2ad';
       ctx.font = '700 10px Consolas, "Courier New", monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(txt, lx + 30, ly + 13);
+      ctx.fillText(txt, lx + lw * 0.5, ly + 13);
     }
-    drawLed(rx + 12, 68, state.gearDown ? 'GEAR DN' : 'GEAR UP', state.gearDown, '#48f0a0');
-    drawLed(rx + 78, 68, 'AIRBRK', state.airbrake, COL_AMBER);
-    drawLed(rx + 144, 68, state.cameraMode === 'cockpit' ? 'COCKPIT' : 'CHASE', true, '#48d1ff');
+    drawLed(rx + 12, 66, 62, state.gearDown ? 'GEAR DN' : 'GEAR UP', state.gearDown, '#48f0a0');
+    drawLed(rx + 80, 66, 62, 'AIRBRK', state.airbrake, COL_AMBER);
+    drawLed(rx + 148, 66, 64, state.cameraMode === 'cockpit' ? 'COCKPIT' : 'CHASE', true, '#48d1ff');
+
+    // Weather / Time-of-Day indicator strip ([T] cycles SUNSET / CLOUDY / AURORA).
+    const wMode = state.weather || 'sunset';
+    const wCol = wMode === 'aurora' ? '#48f0c8' : (wMode === 'cloudy' ? '#b8d8f4' : '#ffba5a');
+    const wTxt = wMode === 'aurora' ? 'WX: AURORA NIGHT [T]' : (wMode === 'cloudy' ? 'WX: CLOUD SEA [T]' : 'WX: SUNSET CLEAR [T]');
+    roundRectPath(ctx, rx + 12, 89, 200, 19, 4);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fill();
+    ctx.strokeStyle = wCol;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = wCol;
+    ctx.font = '700 10px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(wTxt, rx + 112, 102);
     ctx.restore();
   }
 
-  // ---- Lit Artificial Horizon Gauge (shared by Chase MFD & Cockpit PFD) ----
+  // ---- Cached Offscreen Topographic Terrain Minimap Canvas (built once from exact 3D WorldMap!) ----
+  let minimapCanvas = null;
+  function getMinimapCanvas() {
+    if (minimapCanvas) return minimapCanvas;
+    const wm = TERRAIN.getWorldMap();
+    const mw = 256;
+    const mh = 192;
+    const cv = document.createElement('canvas');
+    cv.width = mw;
+    cv.height = mh;
+    const mctx = cv.getContext('2d');
+    const img = mctx.createImageData(mw, mh);
+    const out = img.data;
+
+    for (let y = 0; y < mh; y++) {
+      const sz = Math.min(wm.height - 1, Math.floor((y / mh) * wm.height));
+      for (let x = 0; x < mw; x++) {
+        const sx = Math.min(wm.width - 1, Math.floor((x / mw) * wm.width));
+        const idx = (sz * wm.width + sx) * 4;
+        const hNorm = wm.data[idx + 2] / 255;
+        const sunV = wm.data[idx] / 255;
+        const h = hNorm * 620.0 - 30.0;
+        let r, g, b;
+        if (h <= 0.4) {
+          const d = M.clamp(-h / 26.0, 0, 1);
+          r = M.lerp(18, 6, d);
+          g = M.lerp(66, 28, d);
+          b = M.lerp(96, 52, d);
+        } else if (h < 4.5) {
+          r = 44; g = 112; b = 122;
+        } else if (h < 62) {
+          const t = (h - 4.5) / 57.5;
+          r = M.lerp(24, 42, t);
+          g = M.lerp(62, 82, t);
+          b = M.lerp(52, 64, t);
+        } else if (h < 145) {
+          const t = (h - 62) / 83;
+          r = M.lerp(54, 96, t);
+          g = M.lerp(76, 114, t);
+          b = M.lerp(92, 134, t);
+        } else {
+          const t = M.clamp((h - 145) / 140, 0, 1);
+          r = M.lerp(132, 214, t);
+          g = M.lerp(164, 232, t);
+          b = M.lerp(190, 246, t);
+        }
+        // Subtle hillshade & elevation contour lines every 55m.
+        const shade = h > 0.4 ? (0.82 + sunV * 0.30) : 1.0;
+        const contour = h > 12 && ((h % 55) < 3.6) ? 1.18 : 1.0;
+        const o = (y * mw + x) * 4;
+        out[o + 0] = M.clamp(Math.round(r * shade * contour), 0, 255);
+        out[o + 1] = M.clamp(Math.round(g * shade * contour), 0, 255);
+        out[o + 2] = M.clamp(Math.round(b * shade * contour), 0, 255);
+        out[o + 3] = 255;
+      }
+    }
+    mctx.putImageData(img, 0, 0);
+    minimapCanvas = cv;
+    return minimapCanvas;
+  }
+
+  // ---- Calibrated Aviation Attitude Indicator / Artificial Horizon (ADI) ----
   function drawAttitudeGauge(ctx, x, y, w, h, state) {
     ctx.save();
     roundRectPath(ctx, x, y, w, h, 8);
-    ctx.fillStyle = '#07111c';
+    ctx.fillStyle = '#06101b';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(82, 255, 214, 0.55)';
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.58)';
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
     const cx = x + w * 0.5;
-    const cy = y + h * 0.52;
-    const rad = Math.min(w, h) * 0.37;
+    const cy = y + h * 0.55;
+    const rad = Math.min(w * 0.42, h * 0.40);
 
     ctx.save();
     ctx.beginPath();
@@ -496,150 +575,296 @@
 
     ctx.translate(cx, cy);
     ctx.rotate(-state.roll);
-    const pitchPx = state.pitch * CFG.RAD_TO_DEG * (rad / 32);
+    const pxPerDeg = rad / 30;
+    const pitchDeg = state.pitch * CFG.RAD_TO_DEG;
+    const pitchPx = M.clamp(pitchDeg, -40, 40) * pxPerDeg;
 
-    // Sky hemisphere
-    ctx.fillStyle = '#1b5f9e';
-    ctx.fillRect(-rad * 1.6, -rad * 1.6 + pitchPx, rad * 3.2, rad * 1.6);
-    // Ground hemisphere
-    ctx.fillStyle = '#7c4c24';
-    ctx.fillRect(-rad * 1.6, pitchPx, rad * 3.2, rad * 1.6);
-    // Crisp white horizon line & pitch ticks
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(-rad * 1.3, pitchPx);
-    ctx.lineTo(rad * 1.3, pitchPx);
-    for (const d of [-10, 10]) {
-      const py = pitchPx - d * (rad / 32);
-      ctx.moveTo(-rad * 0.36, py);
-      ctx.lineTo(rad * 0.36, py);
+    // Sky hemisphere gradient (adapts cleanly to weather readability).
+    const skyGrad = ctx.createLinearGradient(0, -rad * 1.6 + pitchPx, 0, pitchPx);
+    if (state.weather === 'aurora') {
+      skyGrad.addColorStop(0.0, '#07223e');
+      skyGrad.addColorStop(1.0, '#14627a');
+    } else {
+      skyGrad.addColorStop(0.0, '#0e3c72');
+      skyGrad.addColorStop(1.0, '#2a7ec2');
     }
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(-rad * 1.8, -rad * 1.8 + pitchPx, rad * 3.6, rad * 1.8);
+
+    // Ground hemisphere gradient.
+    const gndGrad = ctx.createLinearGradient(0, pitchPx, 0, rad * 1.6 + pitchPx);
+    gndGrad.addColorStop(0.0, '#8a5528');
+    gndGrad.addColorStop(1.0, '#442611');
+    ctx.fillStyle = gndGrad;
+    ctx.fillRect(-rad * 1.8, pitchPx, rad * 3.6, rad * 1.8);
+
+    // Crisp horizon line & calibrated pitch ladder (-20..+20 deg).
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.moveTo(-rad * 1.4, pitchPx);
+    ctx.lineTo(rad * 1.4, pitchPx);
     ctx.stroke();
+
+    ctx.font = '700 8px Consolas, "Courier New", monospace';
+    ctx.fillStyle = 'rgba(240, 252, 255, 0.92)';
+    for (const d of [-20, -10, -5, 5, 10, 20]) {
+      const py = pitchPx - d * pxPerDeg;
+      if (Math.abs(py) > rad * 0.92) continue;
+      const major = Math.abs(d) >= 10;
+      const hw = major ? rad * 0.36 : rad * 0.18;
+      ctx.strokeStyle = major ? 'rgba(255,255,255,0.90)' : 'rgba(255,255,255,0.62)';
+      ctx.lineWidth = major ? 1.3 : 1.0;
+      ctx.beginPath();
+      ctx.moveTo(-hw, py);
+      ctx.lineTo(hw, py);
+      ctx.stroke();
+      if (major) {
+        ctx.textAlign = 'right';
+        ctx.fillText(String(Math.abs(d)), -hw - 3, py + 3);
+        ctx.textAlign = 'left';
+        ctx.fillText(String(Math.abs(d)), hw + 3, py + 3);
+      }
+    }
+
+    // Rotating top bank pointer triangle along inner roll arc.
+    ctx.fillStyle = '#ffc857';
+    ctx.beginPath();
+    ctx.moveTo(0, -rad + 3);
+    ctx.lineTo(-4, -rad + 9);
+    ctx.lineTo(4, -rad + 9);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
 
-    // Fixed yellow aircraft wings reticle + bezel ring
+    // Fixed upper roll bank scale ticks (0, ±10, ±20, ±30, ±45, ±60 deg).
+    ctx.save();
+    ctx.translate(cx, cy);
+    for (const deg of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
+      const a = (-90 + deg) * CFG.DEG;
+      const rIn = rad - (deg === 0 || Math.abs(deg) === 30 || Math.abs(deg) === 60 ? 5.5 : 3.5);
+      ctx.strokeStyle = deg === 0 ? COL_AMBER : 'rgba(215, 245, 255, 0.72)';
+      ctx.lineWidth = deg === 0 ? 1.6 : 1.0;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * rIn, Math.sin(a) * rIn);
+      ctx.lineTo(Math.cos(a) * (rad + 1), Math.sin(a) * (rad + 1));
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Fixed gold aircraft delta-wing reference symbol + center dot.
     ctx.strokeStyle = COL_AMBER;
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(cx - rad * 0.48, cy);
+    ctx.moveTo(cx - rad * 0.50, cy);
     ctx.lineTo(cx - rad * 0.14, cy);
     ctx.lineTo(cx - rad * 0.14, cy + 5);
-    ctx.moveTo(cx + rad * 0.48, cy);
+    ctx.moveTo(cx + rad * 0.50, cy);
     ctx.lineTo(cx + rad * 0.14, cy);
     ctx.lineTo(cx + rad * 0.14, cy + 5);
     ctx.stroke();
+    ctx.fillStyle = COL_AMBER;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
+    ctx.fill();
 
-    ctx.strokeStyle = 'rgba(130, 220, 255, 0.5)';
-    ctx.lineWidth = 1.2;
+    // Crisp outer bezel ring.
+    ctx.strokeStyle = 'rgba(130, 225, 255, 0.56)';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.arc(cx, cy, rad, 0, Math.PI * 2);
     ctx.stroke();
 
+    // Clean corner digital readouts (ADI label, G-load, Pitch/Roll degrees).
     ctx.fillStyle = COL_HUD;
     ctx.font = '700 10px Consolas, "Courier New", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('ADI', x + 8, y + 14);
+    ctx.fillText('ADI', x + 7, y + 13);
     ctx.textAlign = 'right';
     ctx.fillStyle = Math.abs(state.gLoad) > 3.2 ? COL_AMBER : '#b7f5e8';
-    ctx.fillText(`${state.gLoad.toFixed(1)}G`, x + w - 8, y + 14);
+    ctx.fillText(`${state.gLoad.toFixed(1)}G`, x + w - 7, y + 13);
+
+    const rollDeg = Math.round(state.roll * CFG.RAD_TO_DEG);
+    const pSign = pitchDeg >= 0 ? '+' : '';
+    ctx.font = '700 9px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#9fd7e8';
+    ctx.fillText(`P${pSign}${Math.round(pitchDeg)}°`, x + 7, y + h - 5);
+    ctx.textAlign = 'right';
+    ctx.fillText(`R${rollDeg >= 0 ? '+' : ''}${rollDeg}°`, x + w - 7, y + h - 5);
     ctx.restore();
   }
 
-  // ---- Lit Tactical Fjord HSI Radar (shared by Chase MFD & Cockpit Center MFD) ----
+  // ---- Tactical Topographic Minimap (Terrain Elevation, Fjord, Route, 8 Rings, RWY 07 & Breadcrumb Trail) ----
   function drawRadarMfd(ctx, x, y, w, h, state) {
     ctx.save();
     roundRectPath(ctx, x, y, w, h, 8);
-    ctx.fillStyle = '#06121b';
+    ctx.fillStyle = '#05111b';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(82, 255, 214, 0.55)';
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.58)';
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    const cx = x + w * 0.5;
-    const cy = y + h * 0.56;
-    const rad = Math.min(w, h) * 0.39;
-    const scale = rad / 950;
+    const mapX = x + 6;
+    const mapY = y + 17;
+    const mapW = w - 12;
+    const mapH = h - 23;
+    const cx = mapX + mapW * 0.5;
+    const cy = mapY + mapH * 0.54;
+    const rangeM = 1150;
+    const scale = Math.min(mapW, mapH) * 0.48 / rangeM;
 
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    roundRectPath(ctx, mapX, mapY, mapW, mapH, 5);
     ctx.clip();
 
-    // Subtle glowing radar rings & crosshairs.
-    ctx.strokeStyle = 'rgba(72, 240, 200, 0.24)';
-    ctx.lineWidth = 1;
-    for (const f of [0.38, 0.72, 1.0]) {
+    // 1. Live heading-up topographic terrain & fjord water canvas underneath!
+    const W = CFG.WORLD;
+    const worldW = W.maxX - W.minX;
+    const worldH = W.maxZ - W.minZ;
+    const topo = getMinimapCanvas();
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-state.yaw);
+    ctx.globalAlpha = 0.86;
+    ctx.drawImage(
+      topo,
+      (W.minX - state.pos[0]) * scale,
+      (W.minZ - state.pos[2]) * scale,
+      worldW * scale,
+      worldH * scale
+    );
+    ctx.restore();
+
+    // Subtle dark tactical vignette + range rings for crisp overlay contrast.
+    ctx.strokeStyle = 'rgba(82, 255, 214, 0.22)';
+    ctx.lineWidth = 0.9;
+    for (const f of [0.46, 0.92]) {
       ctx.beginPath();
-      ctx.arc(cx, cy, rad * f, 0, Math.PI * 2);
+      ctx.arc(cx, cy, rangeM * scale * f, 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.beginPath();
-    ctx.moveTo(cx - rad, cy);
-    ctx.lineTo(cx + rad, cy);
-    ctx.moveTo(cx, cy - rad);
-    ctx.lineTo(cx, cy + rad);
-    ctx.stroke();
 
-    // World-to-radar heading-up projection.
     const cosY = Math.cos(state.yaw);
     const sinY = Math.sin(state.yaw);
-    function toRadar(wp) {
-      const dx = wp[0] - state.pos[0];
-      const dz = wp[2] - state.pos[2];
-      // Local right = (cosY, sinY), local forward = (sinY, -cosY)
+    function toMap(wx, wz) {
+      const dx = wx - state.pos[0];
+      const dz = wz - state.pos[2];
       const rx = dx * cosY + dz * sinY;
       const rf = dx * sinY - dz * cosY;
       return [cx + rx * scale, cy - rf * scale];
     }
 
-    // Draw RWY 07 strip on radar.
-    const r0 = toRadar(CFG.RUNWAY.threshold);
-    const r1 = toRadar(CFG.RUNWAY.departure);
+    // 2. Planned full route line (all 8 rings -> RWY 07 threshold).
+    const r0 = toMap(CFG.RUNWAY.threshold[0], CFG.RUNWAY.threshold[2]);
+    const r1 = toMap(CFG.RUNWAY.departure[0], CFG.RUNWAY.departure[2]);
+    ctx.strokeStyle = 'rgba(255, 200, 87, 0.50)';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    for (let i = 0; i < CFG.RINGS.length; i++) {
+      const rp = toMap(CFG.RINGS[i].pos[0], CFG.RINGS[i].pos[2]);
+      if (i === 0) ctx.moveTo(rp[0], rp[1]);
+      else ctx.lineTo(rp[0], rp[1]);
+    }
+    ctx.lineTo(r0[0], r0[1]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 3. Pilot breadcrumb flight path trail.
+    if (state.flightTrail && state.flightTrail.length > 1) {
+      ctx.strokeStyle = 'rgba(72, 209, 255, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < state.flightTrail.length; i++) {
+        const tp = toMap(state.flightTrail[i][0], state.flightTrail[i][1]);
+        if (i === 0) ctx.moveTo(tp[0], tp[1]);
+        else ctx.lineTo(tp[0], tp[1]);
+      }
+      ctx.lineTo(cx, cy);
+      ctx.stroke();
+    }
+
+    // 4. RWY 07 runway strip with crisp threshold accent.
+    ctx.strokeStyle = '#06151c';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(r0[0], r0[1]);
+    ctx.lineTo(r1[0], r1[1]);
+    ctx.stroke();
     ctx.strokeStyle = '#52ffd6';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(r0[0], r0[1]);
     ctx.lineTo(r1[0], r1[1]);
     ctx.stroke();
-
-    // Draw remaining target rings as glowing blips + connecting path.
-    ctx.strokeStyle = 'rgba(255, 200, 87, 0.35)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    for (let i = state.nextRing; i < CFG.RINGS.length; i++) {
-      const rp = toRadar(CFG.RINGS[i].pos);
-      if (i === state.nextRing) ctx.moveTo(rp[0], rp[1]);
-      else ctx.lineTo(rp[0], rp[1]);
-    }
-    ctx.lineTo(r0[0], r0[1]);
-    ctx.stroke();
-
-    for (let i = state.nextRing; i < CFG.RINGS.length; i++) {
-      const rp = toRadar(CFG.RINGS[i].pos);
-      ctx.fillStyle = i === state.nextRing ? COL_AMBER : COL_CYAN;
-      ctx.beginPath();
-      ctx.arc(rp[0], rp[1], i === state.nextRing ? 4.2 : 2.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Player jet triangle at center.
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 6);
-    ctx.lineTo(cx - 5, cy + 5);
-    ctx.lineTo(cx + 5, cy + 5);
+    ctx.arc(r0[0], r0[1], 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5. All 8 target rings (cleared=dim green, active next=pulsing gold ring, upcoming=cyan).
+    const pulse = 0.7 + 0.3 * Math.sin(state.time * 6.0);
+    for (let i = 0; i < CFG.RINGS.length; i++) {
+      const rp = toMap(CFG.RINGS[i].pos[0], CFG.RINGS[i].pos[2]);
+      if (i < state.nextRing) {
+        ctx.fillStyle = 'rgba(72, 240, 160, 0.55)';
+        ctx.beginPath();
+        ctx.arc(rp[0], rp[1], 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (i === state.nextRing) {
+        ctx.strokeStyle = `rgba(255, 209, 102, ${pulse.toFixed(2)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(rp[0], rp[1], 6.0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = COL_AMBER;
+        ctx.beginPath();
+        ctx.arc(rp[0], rp[1], 3.3, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = COL_CYAN;
+        ctx.beginPath();
+        ctx.arc(rp[0], rp[1], 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 6. Player jet silhouette at center.
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#041218';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 7);
+    ctx.lineTo(cx - 5.5, cy + 5.5);
+    ctx.lineTo(cx, cy + 2.5);
+    ctx.lineTo(cx + 5.5, cy + 5.5);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
+
+    // 7. North compass indicator 'N' rotating along top perimeter.
+    const nAng = -state.yaw - Math.PI * 0.5;
+    const nr = Math.min(mapW, mapH) * 0.42;
+    const nx = M.clamp(cx + Math.cos(nAng) * nr, mapX + 9, mapX + mapW - 9);
+    const ny = M.clamp(cy + Math.sin(nAng) * nr, mapY + 10, mapY + mapH - 6);
+    ctx.fillStyle = 'rgba(6, 16, 26, 0.78)';
+    ctx.fillRect(nx - 6, ny - 6, 12, 11);
+    ctx.fillStyle = COL_AMBER;
+    ctx.font = '700 9px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('N', nx, ny + 3);
     ctx.restore();
 
+    // Top bezel header: NAV MAP + RWY 07 distance.
     ctx.fillStyle = COL_HUD;
     ctx.font = '700 10px Consolas, "Courier New", monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('HSI RADAR', x + 8, y + 14);
+    ctx.fillText('NAV MAP', x + 7, y + 13);
+    const rwyDist = Math.hypot(CFG.RUNWAY.threshold[0] - state.pos[0], CFG.RUNWAY.threshold[2] - state.pos[2]);
     ctx.textAlign = 'right';
     ctx.fillStyle = COL_AMBER;
-    ctx.fillText('RWY 07', x + w - 8, y + 14);
+    ctx.fillText(`RWY ${rwyDist >= 1000 ? (rwyDist / 1000).toFixed(1) + 'K' : Math.round(rwyDist) + 'M'}`, x + w - 7, y + 13);
     ctx.restore();
   }
 
@@ -713,10 +938,10 @@
 
   // ---- Chase View Bottom Lit Triple-Instrument Pod ----
   function drawChaseInstrumentPod(ctx, w, h, state, papiWhites) {
-    const podW = Math.min(540, w * 0.45);
-    const podH = 108;
+    const podW = Math.min(588, w * 0.48);
+    const podH = 122;
     const x0 = (w - podW) * 0.5;
-    const y0 = h - podH - 14;
+    const y0 = h - podH - 12;
     const gap = 10;
     const cellW = (podW - gap * 2) / 3;
 
@@ -959,7 +1184,7 @@
     }
     if (reveal <= 0.01) return;
 
-    const baseY = state.cameraMode === 'cockpit' ? Math.max(146, h * 0.205) : Math.max(146, h * 0.205);
+    const baseY = state.landed ? 106 : Math.max(146, h * 0.205);
     const y = baseY + (1 - reveal) * 12;
     const bw = 460;
     const bh = 62;

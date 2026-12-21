@@ -1342,14 +1342,14 @@
         const frac = lampCount === 1 ? 0 : (li / (lampCount - 1)) * 2 - 1;
         const lp = runwayLocalToWorld(a, frac * crossHalfW * 0.85, barY + 0.16);
         emissive.pushBox(lp, r.right, up, r.dir, 0.22, 0.16, 0.16, [1.0, 0.88, 0.58]);
-        lightHalos.push({ pos: lp, col: [1.0, 0.86, 0.56], size: 1.45 });
+        lightHalos.push({ pos: lp, col: [1.0, 0.88, 0.58], size: 1.55, seqIdx: li === Math.floor(lampCount * 0.5) ? (7 - k) : 0 });
       }
     }
 
-    // Grounded runway edge lamp stanchions + compact crisp bulbs (restrained halos — never giant white orbs!).
-    for (let a = -halfL + 12; a <= halfL - 12; a += 44) {
+    // Grounded runway edge lamp stanchions + compact crisp bulbs (brightens cleanly in Aurora Night mode).
+    for (let a = -halfL + 12; a <= halfL - 12; a += 40) {
       const isEnd = a > halfL - 130;
-      const col = isEnd ? [1.0, 0.70, 0.20] : [1.0, 0.92, 0.72];
+      const col = isEnd ? [1.0, 0.68, 0.18] : [1.0, 0.93, 0.74];
       for (const side of [-1, 1]) {
         const c = side * (halfW + 1.8);
         const post = runwayLocalToWorld(a, c, 0.42);
@@ -1357,9 +1357,32 @@
         solid.pushBox(post, r.right, up, r.dir, 0.14, 0.34, 0.14, [0.18, 0.20, 0.24]);
         solid.pushBox(runwayLocalToWorld(a, c, 0.16), r.right, up, r.dir, 0.32, 0.08, 0.32, [0.85, 0.68, 0.18]);
         emissive.pushBox(bulb, r.right, up, r.dir, 0.15, 0.15, 0.15, col);
-        lightHalos.push({ pos: bulb, col, size: 1.55 });
+        lightHalos.push({ pos: bulb, col, size: 1.65 });
       }
     }
+
+    // Embedded RWY 07 centerline inset lights (white -> alternating red/white rollout zone -> red departure bar).
+    for (let a = -halfL + 26; a <= halfL - 22; a += 32) {
+      const isAlt = a > halfL - 150;
+      const isRed = isAlt && ((Math.round((a + halfL) / 32) & 1) === 1);
+      const col = isRed ? [1.0, 0.20, 0.14] : [0.96, 0.98, 1.0];
+      const lp = runwayLocalToWorld(a, 0, 0.36);
+      emissive.pushBox(lp, r.right, up, r.dir, 0.14, 0.06, 0.18, col);
+      lightHalos.push({ pos: [lp[0], lp[1] + 0.12, lp[2]], col, size: 1.30, nightOnly: true });
+    }
+    // Red departure end lights across far end of RWY 07.
+    for (let c = -halfW + 4; c <= halfW - 4; c += 7.5) {
+      const lp = runwayLocalToWorld(halfL + 1.0, c, 0.56);
+      emissive.pushBox(lp, r.right, up, r.dir, 0.16, 0.14, 0.16, [1.0, 0.16, 0.12]);
+      lightHalos.push({ pos: lp, col: [1.0, 0.18, 0.12], size: 1.55 });
+    }
+
+    // Warm apron floodlights & ATC cab beacon glow (rich night airbase atmosphere!).
+    for (const fa of [-48, 32, 102]) {
+      const fp = runwayLocalToWorld(fa, halfW + 28, 7.6);
+      lightHalos.push({ pos: fp, col: [1.0, 0.80, 0.46], size: 4.8, nightOnly: true });
+    }
+    lightHalos.push({ pos: [towerBase[0], towerBase[1] + 25.0, towerBase[2]], col: [1.0, 0.78, 0.42], size: 5.5, nightOnly: true });
 
     // Distance-remaining marker boards along left runway edge (authentic aviation scale cue!).
     for (let k = 1; k <= 3; k++) {
@@ -1724,7 +1747,8 @@
         if (hDrop > 3.2) continue;
 
         const local = worldToRunwayLocal(x, z);
-        if (Math.abs(local.along) < 312 && Math.abs(local.across - 12) < 84) continue;
+        // Keep RWY 07 promontory & nearby foreground strictly for true 3D branching trees (ZERO cross-cards up close!).
+        if (Math.abs(local.along) < 420 && Math.abs(local.across - 12) < 185) continue;
         if (local.along < -245 && local.along > -690 && Math.abs(local.across) < 66) continue;
 
         const ageFactor = 1.14 - edgeFrac * 0.48;
@@ -1763,36 +1787,11 @@
       tryPlaceStand(x, cZ + side * offset, 12.2, 13.8, 6 + ((rand() * 6) | 0));
     }
 
-    // Pass 2: Broad alpine valley & bay perimeter stands.
+    // Pass 2: Broad alpine valley & bay perimeter stands (distant slopes only; RWY 07 promontory uses true 3D trees).
     for (let i = 0; i < 2900 && placed < maxTrees - 280; i++) {
       const x = M.lerp(W.minX + 120, W.maxX - 120, rand());
       const z = M.lerp(W.minZ + 120, W.maxZ - 120, rand());
       tryPlaceStand(x, z, 11.8, 13.6, 5 + ((rand() * 6) | 0));
-    }
-
-    // Pass 3: Natural wind-swept Scots pines + krummholz scrub pockets tucked into rocky bluffs of RWY 07 promontory (ZERO rows!).
-    const islandGroves = [
-      [-182, -82], [-58, -86], [108, -82], [228, -74],
-      [-172, 92], [192, 94], [254, 70],
-    ];
-    for (let g = 0; g < islandGroves.length && placed < maxTrees; g++) {
-      const center = runwayLocalToWorld(islandGroves[g][0], islandGroves[g][1], 0);
-      const count = 9 + ((rand() * 7) | 0);
-      for (let k = 0; k < count && placed < maxTrees; k++) {
-        const ang = rand() * Math.PI * 2;
-        const rad = Math.pow(rand(), 0.72) * 26;
-        const x = center[0] + Math.cos(ang) * rad;
-        const z = center[2] + Math.sin(ang) * rad;
-        const local = worldToRunwayLocal(x, z);
-        if (Math.abs(local.along) < 304 && Math.abs(local.across - 12) < 74) continue;
-        const y = sampleTerrainHeight(x, z);
-        if (y < 6.0 || y > 17.5) continue;
-        const isShrub = rand() < 0.42;
-        const hScale = isShrub ? (3.6 + rand() * 3.4) : (8.5 + rand() * 8.2);
-        const wScale = isShrub ? hScale * (1.35 + rand() * 0.4) : hScale * (0.78 + rand() * 0.30);
-        const tile = isShrub ? 6 : (rand() < 0.44 ? 2 : (rand() < 0.74 ? 3 : (rand() < 0.90 ? 1 : 7)));
-        addOrganicTree(x, y, z, hScale, wScale, tile, 0.78 + rand() * 0.34, rand() * Math.PI * 2, (rand() - 0.5) * 0.12, (rand() - 0.5) * 0.12);
-      }
     }
 
     return { vertices: new Float32Array(data), vertexCount: data.length / 9 };
@@ -1910,11 +1909,90 @@
       const p3 = [-s, y,  s, 0, 1, layerType];
       verts.push(...p0, ...p2, ...p1, ...p0, ...p3, ...p2);
     }
-    pushLayer(82,  4600, 0.0);
-    pushLayer(122, 4600, 0.15);
-    pushLayer(305, 4800, 1.0);
+    pushLayer(72,  4600, 0.0);
+    pushLayer(114, 4600, 0.22);
+    pushLayer(295, 4800, 1.0);
     pushLayer(380, 4800, 1.2);
     return { vertices: new Float32Array(verts), vertexCount: verts.length / 6 };
+  }
+
+  // Sculpted 3D multi-puff drifting volumetric clouds (11 floats/vert: center3, corner2, radius, hFrac, tier, seed, driftSpd, alpha).
+  // Tier 0 = low valley cloud-sea billows, Tier 1 = mid-altitude cumulus formations, Tier 2 = high alpine cloud banks.
+  function buildVolumetricCloudsMesh() {
+    const data = [];
+    let seed = 88421;
+    function rand() {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    }
+
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
+    function pushPuff(cx, cy, cz, radius, hFrac, tier, pSeed, driftSpd, alpha) {
+      for (let i = 0; i < 6; i++) {
+        data.push(cx, cy, cz, corners[i][0], corners[i][1], radius, hFrac, tier, pSeed, driftSpd, alpha);
+      }
+    }
+
+    function addCumulusCluster(cx, cy, cz, spanX, spanY, spanZ, puffCount, tier, driftSpd, baseAlpha) {
+      for (let i = 0; i < puffCount; i++) {
+        const isCrown = i >= Math.floor(puffCount * 0.55);
+        const u = (rand() - 0.5) * 2.0;
+        const v = (rand() - 0.5) * 2.0;
+        const radial = Math.min(1.0, Math.hypot(u, v));
+        const px = cx + u * spanX * (isCrown ? 0.55 : 0.92);
+        const pz = cz + v * spanZ * (isCrown ? 0.55 : 0.92);
+        const hFrac = isCrown
+          ? M.clamp(0.55 + (1 - radial * 0.6) * 0.45 + rand() * 0.15, 0.45, 1.0)
+          : M.clamp(0.08 + (1 - radial * 0.5) * 0.40 + rand() * 0.12, 0.0, 0.58);
+        const py = cy + (hFrac - 0.32) * spanY;
+        const rad = (isCrown ? 0.48 : 0.62) * Math.max(spanX, spanZ) * (0.48 + rand() * 0.34);
+        pushPuff(px, py, pz, rad, hFrac, tier, rand() * 100.0, driftSpd, baseAlpha * (0.82 + rand() * 0.32));
+      }
+    }
+
+    // Tier 0: Rich multi-layered valley Cloud Sea billows weaving between fjord canyon walls & snow peaks (prominent in Cloudy!).
+    for (let i = 0; i < 56; i++) {
+      const x = M.lerp(-1450, 1650, rand());
+      const cZ = fjordCenterZ(x);
+      const side = (i & 1) === 0 ? -1 : 1;
+      const distOff = (i < 30 ? (135 + rand() * 340) : (420 + rand() * 680));
+      const z = cZ + side * distOff;
+      // Keep RWY 07 immediate approach & runway deck clear so landing visibility stays crystal clear.
+      const loc = worldToRunwayLocal(x, z);
+      if (Math.abs(loc.along) < 390 && Math.abs(loc.across) < 175) continue;
+      const y = 52 + rand() * 58;
+      addCumulusCluster(x, y, z, 115 + rand() * 95, 38 + rand() * 26, 95 + rand() * 82, 8, 0.0, 3.4 + rand() * 2.4, 0.86);
+    }
+
+    // Tier 1: Mid-altitude sculpted volumetric alpine cumulus formations drifting slowly over the fjord & distant passes.
+    const heroClouds = [
+      [120, 178, -260, 130, 48, 95],
+      [420, 196, -540, 155, 56, 110],
+      [-160, 162, -230, 125, 46, 95],
+      [980, 215, -490, 185, 62, 130],
+      [-760, 184, 410, 135, 50, 100],
+      [260, 168, 120, 145, 52, 105],
+    ];
+    for (let h = 0; h < heroClouds.length; h++) {
+      const hc = heroClouds[h];
+      addCumulusCluster(hc[0], hc[1], hc[2], hc[3], hc[4], hc[5], 10, 1.0, 4.8 + h * 0.4, 0.92);
+    }
+    for (let i = 0; i < 38; i++) {
+      const x = M.lerp(-2200, 2200, rand());
+      const z = M.lerp(-1700, 1700, rand());
+      const y = 158 + rand() * 115;
+      addCumulusCluster(x, y, z, 145 + rand() * 125, 58 + rand() * 40, 120 + rand() * 100, 9, 1.0, 5.2 + rand() * 3.4, 0.86);
+    }
+
+    // Tier 2: High sunlit / moonlit stratocumulus & lenticular ridge banners framing distant peaks.
+    for (let i = 0; i < 22; i++) {
+      const x = M.lerp(-2600, 2500, rand());
+      const z = M.lerp(-2100, 2100, rand());
+      const y = 315 + rand() * 115;
+      addCumulusCluster(x, y, z, 230 + rand() * 170, 52 + rand() * 34, 140 + rand() * 120, 7, 2.0, 7.5 + rand() * 4.0, 0.72);
+    }
+
+    return { vertices: new Float32Array(data), vertexCount: data.length / 11 };
   }
 
   function buildUnitCube(col) {
@@ -1984,6 +2062,7 @@
     buildForestMesh,
     buildBouldersMesh,
     buildCloudLayersMesh,
+    buildVolumetricCloudsMesh,
     buildRingMesh,
     buildUnitCube,
   };

@@ -11,7 +11,7 @@
 - **Zero dependencies & fully offline:** Pure vanilla WebGL 1.0 + Canvas 2D HUD loaded via classic `<script defer>` scripts — works directly via `file://` double-click or any static HTTP server with zero network requests and zero console errors.
 - **4-layer golden-hour alpine fjord:** Animated reflective bay water with golden sun glitter, basalt canyon cliffs with procedural pine forests, snow-capped alpine peaks, and coastal island runway `RWY 07` complete with threshold piano keys, painted `07` markings, dynamic 4-light PAPI glideslope lamps, control tower, and hangars.
 - **Dual-view lit avionics:** Toggle between Chase view (with a backlit triple-MFD instrument pod: Artificial Horizon, HSI Radar, Twin N1/Gear/PAPI display) and Cockpit view (`C`) with windscreen framing, nose cone, and a full backlit 3-screen glass-cockpit panel.
-- **Responsive controls & WebAudio:** Keyboard (`WASD` / Arrows, `Q/E` yaw, `Shift/Ctrl` throttle, `C` view, `G` gear, `B` airbrake, `R` reset, `1–4` flight presets) and mouse virtual joystick + scroll-wheel throttle, paired with procedural WebAudio twin-jet turbine, wind, ring chime, and stall audio.
+- **Responsive controls & WebAudio:** Keyboard (`WASD` / Arrows, `Q/E` yaw, `Shift/Ctrl` throttle, `C` view, `T` weather: Sunset/Cloud Sea/Aurora, `G` gear, `B` airbrake, `R` reset, `1–4` flight presets) and mouse virtual joystick + scroll-wheel throttle, paired with procedural WebAudio twin-jet turbine, wind, ring chime, and stall audio.
 
 ## Run it
 

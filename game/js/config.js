@@ -47,20 +47,52 @@
     { id: 8, pos: approachPoint(115, 24.5), yaw: RWY_HDG_RAD, radius: 21, label: 'GATE 08 · RWY 07 SHORT FINAL' },
   ];
 
+  // Weather & time-of-day presets: sunset (golden hour), cloudy (alpine cloud sea), aurora (polar night).
+  const WEATHER_ORDER = ['sunset', 'cloudy', 'aurora'];
+  const WEATHERS = {
+    sunset: {
+      id: 'sunset',
+      label: 'SUNSET',
+      sunDir: [sunRaw[0] / sunLen, sunRaw[1] / sunLen, sunRaw[2] / sunLen],
+      weights: [1, 0, 0],
+    },
+    cloudy: {
+      id: 'cloudy',
+      label: 'CLOUDY',
+      sunDir: (function () {
+        const s = [0.46, 0.52, -0.72];
+        const l = Math.hypot(s[0], s[1], s[2]);
+        return [s[0] / l, s[1] / l, s[2] / l];
+      })(),
+      weights: [0, 1, 0],
+    },
+    aurora: {
+      id: 'aurora',
+      label: 'AURORA',
+      sunDir: (function () {
+        const s = [0.42, 0.44, -0.79];
+        const l = Math.hypot(s[0], s[1], s[2]);
+        return [s[0] / l, s[1] / l, s[2] / l];
+      })(),
+      weights: [0, 0, 1],
+    },
+  };
+
   // Four real-physics initial presets (?preset=1..4 or keys 1..4).
   const PRESETS = {
     1: {
-      name: 'Canyon Chase',
-      pos: [-1208, 60, 338],
+      name: 'Sunset Canyon Chase',
+      weather: 'sunset',
+      pos: [-1248, 63, 352],
       yaw: 69 * DEG,
-      pitch: -2.4 * DEG,
+      pitch: -2.0 * DEG,
       roll: -12 * DEG,
       speed: 102,
       throttle: 0.62,
       gearDown: false,
       airbrake: false,
       cameraMode: 'chase',
-      nextRing: 1, // Gate 02 dead ahead over glassy fjord canyon
+      nextRing: 1, // Gate 02 cleanly ahead over glassy fjord canyon
       score: 1450,
       combo: 2,
       fuel: 89,
@@ -69,36 +101,38 @@
       autopilot: true,
     },
     2: {
-      name: 'Cockpit Final RWY 07',
-      pos: approachPoint(260, 38.5),
+      name: 'Aurora Night Approach',
+      weather: 'aurora',
+      pos: approachPoint(392, 47.8),
       yaw: RWY_HDG_RAD,
-      pitch: -3.6 * DEG,
-      roll: 0.4 * DEG,
-      speed: 68,
-      throttle: 0.34,
+      pitch: -1.6 * DEG,
+      roll: -6 * DEG,
+      speed: 72,
+      throttle: 0.42,
       gearDown: true,
       airbrake: false,
-      cameraMode: 'cockpit',
-      nextRing: 7, // Gate 08 + RWY 07 directly ahead
-      score: 5200,
+      cameraMode: 'chase',
+      nextRing: 6, // Gate 07 ~112m ahead framing glowing RWY 07 airbase, 2W/2R PAPI & sweeping aurora sky!
+      score: 4850,
       combo: 4,
-      fuel: 68,
+      fuel: 70,
       integrity: 100,
-      skimTime: 6.1,
+      skimTime: 5.4,
       autopilot: true,
     },
     3: {
-      name: 'Alpine High-Bank Turn',
-      pos: [-395, 76, 56],
+      name: 'Cloud Sea Alpine Turn',
+      weather: 'cloudy',
+      pos: [-485, 114, 96],
       yaw: 65 * DEG,
-      pitch: -0.8 * DEG,
-      roll: 34 * DEG,
-      speed: 112,
-      throttle: 0.74,
+      pitch: -1.2 * DEG,
+      roll: 24 * DEG,
+      speed: 106,
+      throttle: 0.68,
       gearDown: false,
       airbrake: false,
       cameraMode: 'chase',
-      nextRing: 4, // Gate 05 + towering snow peaks & fjord coast
+      nextRing: 4, // Gate 05 + towering snow peaks emerging from lush layered volumetric cloud sea!
       score: 3650,
       combo: 3,
       fuel: 76,
@@ -107,7 +141,8 @@
       autopilot: true,
     },
     4: {
-      name: 'Runway 07 Flare',
+      name: 'Runway 07 Flare & Rollout',
+      weather: 'sunset',
       pos: approachPoint(22, 18.8),
       yaw: RWY_HDG_RAD,
       pitch: 1.4 * DEG,
@@ -117,7 +152,7 @@
       gearDown: true,
       airbrake: true,
       cameraMode: 'chase',
-      nextRing: 8, // All rings cleared, flaring smoothly across RWY 07 threshold & piano keys with 2W/2R PAPI
+      nextRing: 8, // All rings cleared, flaring smoothly across RWY 07 threshold to S-grade stop
       score: 6450,
       combo: 5,
       fuel: 61,
@@ -170,6 +205,8 @@
       gearHeight: 2.05,
     },
     RINGS,
+    WEATHER_ORDER,
+    WEATHERS,
     PRESETS,
     approachPoint,
   };

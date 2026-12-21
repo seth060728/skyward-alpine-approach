@@ -2,6 +2,7 @@
 (function (global) {
   'use strict';
 
+  const CFG = global.SKYWARD_CONFIG;
   const M = global.SKYWARD_MATH;
   const AIRCRAFT = global.SKYWARD_AIRCRAFT;
   const RENDERER = global.SKYWARD_RENDERER;
@@ -9,13 +10,17 @@
   const HUD = global.SKYWARD_HUD;
   const AUDIO = global.SKYWARD_AUDIO;
 
-  function parsePresetParam() {
+  function parseUrlParams() {
+    let preset = null;
+    let weather = null;
     try {
       const params = new URLSearchParams(global.location.search);
       const val = Number(params.get('preset'));
-      if (val >= 1 && val <= 4) return Math.floor(val);
+      if (val >= 1 && val <= 4) preset = Math.floor(val);
+      const w = (params.get('weather') || '').toLowerCase();
+      if (CFG.WEATHERS[w]) weather = w;
     } catch (_) {}
-    return null;
+    return { preset, weather };
   }
 
   function boot() {
@@ -35,11 +40,12 @@
     const trails = AIRCRAFT.createWingtipTrails(44);
     const tireSmoke = AIRCRAFT.createTireSmoke(42);
 
-    const urlPreset = parsePresetParam();
-    let state = PHYS.createInitialState(urlPreset || 1);
+    const urlParams = parseUrlParams();
+    const urlPreset = urlParams.preset;
+    let state = PHYS.createInitialState(urlPreset || 1, urlParams.weather);
 
-    // Hide the autopilot hint pill during preset captures so screenshots stay crisp.
-    if (urlPreset && statusPill) statusPill.classList.add('hidden');
+    // Hide the autopilot hint pill during preset/weather captures so screenshots stay crisp.
+    if ((urlPreset || urlParams.weather) && statusPill) statusPill.classList.add('hidden');
 
     function resize() {
       const w = Math.max(640, Math.min(1920, global.innerWidth || 1280));
@@ -81,8 +87,8 @@
       }
     }
 
-    function loadPreset(id) {
-      state = PHYS.createInitialState(id);
+    function loadPreset(id, weatherOverride) {
+      state = PHYS.createInitialState(id, weatherOverride);
       seedTrails();
       tireSmoke.clear();
       renderer.resetCamera();
@@ -90,6 +96,15 @@
         if (urlPreset) statusPill.classList.add('hidden');
         else statusPill.classList.remove('hidden');
       }
+    }
+
+    function cycleWeather() {
+      const order = CFG.WEATHER_ORDER;
+      const idx = order.indexOf(state.weather);
+      const next = order[(idx + 1) % order.length];
+      state.weather = next;
+      const label = next === 'sunset' ? 'GOLDEN SUNSET' : (next === 'cloudy' ? 'ALPINE CLOUD SEA' : 'AURORA POLAR NIGHT');
+      PHYS.pushBanner(state, `WEATHER · ${label}`, 'PRESS T TO SWITCH WEATHER / TIME OF DAY', next === 'aurora' ? '#48f0c8' : (next === 'cloudy' ? '#b8d4ee' : '#ffc857'), 2.0);
     }
 
     global.addEventListener('keydown', function (e) {
@@ -102,6 +117,8 @@
 
       if (code === 'KeyC') {
         state.cameraMode = state.cameraMode === 'chase' ? 'cockpit' : 'chase';
+      } else if (code === 'KeyT') {
+        cycleWeather();
       } else if (code === 'KeyG') {
         engageManualPilot();
         state.gearDown = !state.gearDown;
