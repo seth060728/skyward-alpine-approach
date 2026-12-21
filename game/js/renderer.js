@@ -40,11 +40,21 @@
     vec3 acesTone(vec3 x) {
       return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
     }
+    // Unified weather lighting helpers (shared across sky, terrain, PBR, trees, water & clouds).
+    vec3 evalWeatherSun(vec3 wW, float strength) {
+      return (vec3(1.78, 1.12, 0.56) * wW.x + vec3(0.90, 0.93, 0.98) * wW.y + vec3(0.38, 0.58, 0.86) * wW.z) * strength;
+    }
+    vec3 evalWeatherAmbient(float upFrac, vec3 wW) {
+      vec3 aSun = mix(vec3(0.22, 0.27, 0.52), vec3(0.38, 0.45, 0.72), upFrac);
+      vec3 aCld = mix(vec3(0.33, 0.39, 0.49), vec3(0.60, 0.66, 0.76), upFrac);
+      vec3 aAur = mix(vec3(0.044, 0.092, 0.172), vec3(0.102, 0.275, 0.270), upFrac);
+      return aSun * wW.x + aCld * wW.y + aAur * wW.z;
+    }
     vec3 evalSkyGradient(vec3 dir, vec3 sunDir, vec3 wW) {
       float h = clamp(dir.y, -0.25, 1.0);
       float sunDot = max(dot(dir, sunDir), 0.0);
 
-      // 1. Sunset Golden Hour palette
+      // Golden-hour sunset sky
       vec3 sZen   = vec3(0.070, 0.130, 0.30);
       vec3 sMid   = vec3(0.26,  0.27,  0.47);
       vec3 sHor   = vec3(0.94,  0.56,  0.29);
@@ -56,7 +66,7 @@
       skySun += vec3(1.0, 0.60, 0.28) * pow(sunDot, 4.0) * 0.34;
       skySun += vec3(1.0, 0.84, 0.56) * pow(sunDot, 38.0) * 0.60;
 
-      // 2. Cloudy / Alpine Cloud Sea overcast palette (luminous silver-slate with subtle warm horizon break)
+      // Overcast cloud-sea alpine sky
       vec3 cZen   = vec3(0.19, 0.26, 0.38);
       vec3 cMid   = vec3(0.42, 0.49, 0.59);
       vec3 cHor   = vec3(0.76, 0.78, 0.81);
@@ -67,7 +77,7 @@
       if (h < 0.0) skyCld = mix(cH * 0.72, vec3(0.24, 0.29, 0.38), smoothstep(0.0, -0.22, h));
       skyCld += vec3(0.88, 0.86, 0.82) * pow(sunDot, 5.0) * 0.20;
 
-      // 3. Aurora Polar Night palette (deep arctic indigo zenith + luminous emerald-teal horizon airglow + moonlight halo)
+      // Arctic polar night sky with emerald horizon airglow & moonlight halo
       vec3 aZen   = vec3(0.012, 0.024, 0.062);
       vec3 aMid   = vec3(0.026, 0.056, 0.115);
       vec3 aHor   = vec3(0.052, 0.135, 0.190);
@@ -80,28 +90,24 @@
       return skySun * wW.x + skyCld * wW.y + skyAur * wW.z;
     }
 
-    // Multi-layered flowing Aurora Borealis curtains arcing majestically right across the alpine canyon sky notch & fjord water!
+    // Multi-layered animated Aurora Borealis curtains arcing across the fjord canyon sky & mirrored in fjord water.
     vec3 evalAuroraCurtains(vec3 dir, float time) {
       if (dir.y < 0.015) return vec3(0.0);
       float elevFade = smoothstep(0.020, 0.095, dir.y) * (1.0 - smoothstep(0.56, 0.92, dir.y));
       vec2 p = dir.xz / (dir.y + 0.14);
-      // Fjord viewing frame: along runs out over RWY 07 & far snow peaks; across sweeps left-to-right across the sky!
       float along  = dot(p, vec2(0.94, -0.34));
       float across = dot(p, vec2(0.34,  0.94));
       vec3 accum = vec3(0.0);
       for (int i = 0; i < 3; i++) {
         float fi = float(i);
-        // Place 3 sweeping undulating aurora curtains cleanly spanning dir.y = 0.06..0.38 above the peaks!
         float centerAlong = 2.05 + fi * 1.15;
         float wave1 = sin(across * (0.72 + fi * 0.24) + time * (0.28 + fi * 0.06) + fi * 1.8) * 0.62;
         float wave2 = sin(across * (1.85 - fi * 0.30) - time * (0.20 + fi * 0.05) + along * 0.32) * 0.28;
         float fold = along - (centerAlong + wave1 + wave2);
         float ribbon = exp(-fold * fold * (5.2 - fi * 0.80));
-        // Sharp vertical magnetic-field curtain rays & luminous green lower border!
         float rayWarp = across * 4.8 + wave1 * 2.6 + time * 0.22 + fi * 3.1;
         float streaks = 0.28 + 0.72 * fbm3(vec2(rayWarp, dir.y * 2.6 - time * 0.08));
         float fineRay = 0.38 + 0.62 * pow(0.5 + 0.5 * sin(across * 16.5 + wave1 * 5.6 - time * 1.15 + fi * 2.2), 1.9);
-        // Realistic vertical emission gradient: bright glowing emerald bottom -> cyan mid -> subtle violet upper veil!
         float vGrad = clamp((dir.y - 0.04) / 0.32, 0.0, 1.0);
         vec3 colBot = vec3(0.10, 1.28, 0.62);
         vec3 colMid = vec3(0.12, 0.96, 0.94);
@@ -163,21 +169,14 @@
       float az = atan(dir.z, dir.x);
       float el = asin(clamp(dir.y, -1.0, 1.0));
       vec2 suv = vec2(az * 38.0, el * 38.0);
-      vec2 cell = floor(suv);
-      vec2 f = fract(suv) - 0.5;
-      vec2 rnd = hash22(cell);
-      vec2 offset = (rnd - 0.5) * 0.68;
-      float d = length(f - offset);
-      float bright = step(0.80, rnd.x) * smoothstep(0.11, 0.015, d);
+      vec2 rnd = hash22(floor(suv));
+      float bright = step(0.80, rnd.x) * smoothstep(0.11, 0.015, length(fract(suv) - 0.5 - (rnd - 0.5) * 0.68));
       float twinkle = 0.68 + 0.32 * sin(time * (2.2 + rnd.y * 4.5) + rnd.x * 40.0);
       vec3 starCol = mix(vec3(0.76, 0.88, 1.0), vec3(1.0, 0.90, 0.74), rnd.y);
-      // Secondary finer distant star layer.
       vec2 suv2 = vec2(az * 86.0 + 17.3, el * 86.0 - 9.1);
-      vec2 c2 = floor(suv2);
-      vec2 r2 = hash22(c2);
+      vec2 r2 = hash22(floor(suv2));
       float b2 = step(0.84, r2.y) * smoothstep(0.13, 0.02, length(fract(suv2) - 0.5 - (r2 - 0.5) * 0.6));
-      float hFade = smoothstep(0.03, 0.22, dir.y);
-      return (starCol * bright * twinkle * 1.15 + vec3(0.82, 0.90, 1.0) * b2 * 0.52) * hFade;
+      return (starCol * bright * twinkle * 1.15 + vec3(0.82, 0.90, 1.0) * b2 * 0.52) * smoothstep(0.03, 0.22, dir.y);
     }
 
     void main() {
@@ -189,14 +188,10 @@
       float sunDot = max(dot(dir, uSunDir), 0.0);
       vec3 sky = evalSkyGradient(dir, uSunDir, uWeatherW);
 
-      // Sun disc (Sunset), diffused veiled sun (Cloudy), crisp polar Moon disc (Aurora Night).
-      float sunDisc = smoothstep(0.9987, 0.9995, sunDot);
-      sky = mix(sky, vec3(1.16, 1.04, 0.86), sunDisc * uWeatherW.x);
+      sky = mix(sky, vec3(1.16, 1.04, 0.86), smoothstep(0.9987, 0.9995, sunDot) * uWeatherW.x);
       sky += vec3(0.45, 0.45, 0.44) * smoothstep(0.992, 0.9994, sunDot) * uWeatherW.y;
-      float moonDisc = smoothstep(0.9990, 0.99955, sunDot);
-      sky = mix(sky, vec3(0.94, 0.97, 1.04), moonDisc * uWeatherW.z);
+      sky = mix(sky, vec3(0.94, 0.97, 1.04), smoothstep(0.9990, 0.99955, sunDot) * uWeatherW.z);
 
-      // Twinkling Arctic stars + flowing volumetric Aurora Borealis curtains in Aurora Night mode!
       if (uWeatherW.z > 0.01 && dir.y > 0.01) {
         vec3 stars = evalStarfield(dir, uTime);
         vec3 aurora = evalAuroraCurtains(dir, uTime);
@@ -204,7 +199,6 @@
         sky += aurora * uWeatherW.z;
       }
 
-      // Sky-dome high-altitude clouds & dramatic overcast stratocumulus canopy.
       if (dir.y > 0.008) {
         vec2 uv1 = dir.xz / (dir.y + 0.16) * 0.68 + vec2(uTime * 0.0028, -uTime * 0.0014);
         vec2 warp = vec2(fbm3(uv1 * 0.85 + vec2(3.1, -1.7)), fbm3(uv1 * 0.85 - vec2(2.4, 4.2))) - 0.5;
@@ -212,42 +206,29 @@
         float cBillow = fbm3(uv1 * 2.8 - warp * 0.45);
         float shape = cBase * 0.66 + cBillow * 0.34;
         float altFade = smoothstep(0.008, 0.10, dir.y) * (1.0 - smoothstep(0.48, 0.88, dir.y));
-        float threshLo = mix(0.44, 0.30, uWeatherW.y);
-        float threshHi = mix(0.68, 0.62, uWeatherW.y);
-        float cloudMask = smoothstep(threshLo, threshHi, shape) * mix(altFade, smoothstep(0.008, 0.08, dir.y), uWeatherW.y * 0.75);
+        float cloudMask = smoothstep(mix(0.44, 0.30, uWeatherW.y), mix(0.68, 0.62, uWeatherW.y), shape) *
+                          mix(altFade, smoothstep(0.008, 0.08, dir.y), uWeatherW.y * 0.75);
 
         float cTowardSun = fbm3((uv1 + uSunDir.xz * 0.075) * 1.15 + warp * 0.70);
         float rimLit = clamp((cBase - cTowardSun) * 3.4 + 0.46, 0.0, 1.0);
         float scatter = pow(sunDot, 2.0) * 0.60 + pow(sunDot, 10.0) * 0.45;
 
-        vec3 shSun = vec3(0.28, 0.24, 0.44);
-        vec3 ltSun = vec3(1.10, 0.76, 0.45);
-        vec3 colSun = mix(shSun, ltSun, clamp(rimLit * (0.40 + 0.60 * pow(sunDot, 0.85)) + scatter, 0.0, 1.0));
-
-        vec3 shCld = vec3(0.32, 0.37, 0.46);
-        vec3 ltCld = vec3(0.84, 0.86, 0.90);
-        vec3 colCld = mix(shCld, ltCld, clamp(rimLit * 0.78 + pow(sunDot, 2.5) * 0.34, 0.0, 1.0));
-
-        vec3 shAur = vec3(0.025, 0.045, 0.088);
-        vec3 ltAur = vec3(0.075, 0.210, 0.215);
-        vec3 colAur = mix(shAur, ltAur, clamp(rimLit * 0.65 + 0.15, 0.0, 1.0));
+        vec3 colSun = mix(vec3(0.28, 0.24, 0.44), vec3(1.10, 0.76, 0.45), clamp(rimLit * (0.40 + 0.60 * pow(sunDot, 0.85)) + scatter, 0.0, 1.0));
+        vec3 colCld = mix(vec3(0.32, 0.37, 0.46), vec3(0.84, 0.86, 0.90), clamp(rimLit * 0.78 + pow(sunDot, 2.5) * 0.34, 0.0, 1.0));
+        vec3 colAur = mix(vec3(0.025, 0.045, 0.088), vec3(0.075, 0.210, 0.215), clamp(rimLit * 0.65 + 0.15, 0.0, 1.0));
 
         vec3 cloudCol = colSun * uWeatherW.x + colCld * uWeatherW.y + colAur * uWeatherW.z;
-        float cloudOp = 0.84 * uWeatherW.x + 0.92 * uWeatherW.y + 0.30 * uWeatherW.z;
-        sky = mix(sky, cloudCol, cloudMask * cloudOp);
+        sky = mix(sky, cloudCol, cloudMask * (0.84 * uWeatherW.x + 0.92 * uWeatherW.y + 0.30 * uWeatherW.z));
 
         vec2 uv2 = dir.xz / (dir.y + 0.26) * 1.25 + vec2(-uTime * 0.0018, uTime * 0.0009);
         float cirrus = smoothstep(0.50, 0.74, fbm3(vec2(uv2.x * 2.3, uv2.y * 0.72))) *
           smoothstep(0.05, 0.22, dir.y) * (1.0 - smoothstep(0.56, 0.92, dir.y));
-        vec3 cirrusSun = mix(vec3(0.76, 0.64, 0.78), vec3(1.06, 0.84, 0.55), pow(sunDot, 0.95));
-        vec3 cirrusCld = vec3(0.76, 0.80, 0.86);
-        vec3 cirrusAur = vec3(0.10, 0.24, 0.28);
-        vec3 cirrusCol = cirrusSun * uWeatherW.x + cirrusCld * uWeatherW.y + cirrusAur * uWeatherW.z;
+        vec3 cirrusCol = mix(vec3(0.76, 0.64, 0.78), vec3(1.06, 0.84, 0.55), pow(sunDot, 0.95)) * uWeatherW.x +
+                         vec3(0.76, 0.80, 0.86) * uWeatherW.y + vec3(0.10, 0.24, 0.28) * uWeatherW.z;
         sky = mix(sky, cirrusCol, cirrus * (0.44 * uWeatherW.x + 0.32 * uWeatherW.y + 0.16 * uWeatherW.z));
       }
 
-      sky = acesTone(sky * 0.96);
-      gl_FragColor = vec4(sky, 1.0);
+      gl_FragColor = vec4(acesTone(sky * 0.96), 1.0);
     }
   `;
 
@@ -556,69 +537,40 @@
       baseCol *= 0.91 + smoothstep(0.54, 0.88, ridgeBoost) * 0.18;
       float occ = clamp(skyAO * (0.60 + 0.40 * cavityAO) * (1.0 - crevice * 0.16), 0.40, 1.0);
 
-      // ---- Weather-Consistent Alpine Lighting (Sunset Gold / Cloudy Soft Diffused / Aurora Polar Moonlight + Emerald Glow) ----
+      // ---- Weather-Consistent Alpine Lighting ----
       float ndl = max(dot(N, L), 0.0);
-      float shadowFloor = mix(0.10, 0.42, uWeatherW.y);
-      float directSun = ndl * mix(shadowFloor, 1.0, sunVis);
-
-      vec3 sunColSun = vec3(1.86, 1.15, 0.56);
-      vec3 sunColCld = vec3(0.92, 0.94, 0.98);
-      vec3 sunColAur = vec3(0.36, 0.56, 0.82);
-      vec3 sunCol = sunColSun * uWeatherW.x + sunColCld * uWeatherW.y + sunColAur * uWeatherW.z;
-
-      vec3 ambSun = mix(vec3(0.24, 0.29, 0.56), vec3(0.39, 0.46, 0.76), N.y * 0.5 + 0.5);
-      vec3 ambCld = mix(vec3(0.34, 0.40, 0.50), vec3(0.62, 0.68, 0.78), N.y * 0.5 + 0.5);
-      vec3 ambAur = mix(vec3(0.042, 0.088, 0.165), vec3(0.095, 0.265, 0.255), N.y * 0.5 + 0.5);
-      vec3 coolShadow = ambSun * uWeatherW.x + ambCld * uWeatherW.y + ambAur * uWeatherW.z;
-
-      vec3 bncSun = vec3(0.28, 0.21, 0.19);
-      vec3 bncCld = vec3(0.20, 0.23, 0.28);
-      vec3 bncAur = vec3(0.06, 0.24, 0.18);
-      vec3 bounce = (bncSun * uWeatherW.x + bncCld * uWeatherW.y + bncAur * uWeatherW.z) *
+      float directSun = ndl * mix(mix(0.10, 0.42, uWeatherW.y), 1.0, sunVis);
+      vec3 sunCol = evalWeatherSun(uWeatherW, 1.04);
+      vec3 coolShadow = evalWeatherAmbient(N.y * 0.5 + 0.5, uWeatherW);
+      vec3 bounce = (vec3(0.28, 0.21, 0.19) * uWeatherW.x + vec3(0.20, 0.23, 0.28) * uWeatherW.y + vec3(0.06, 0.24, 0.18) * uWeatherW.z) *
         max(dot(N, vec3(-L.x, 0.34, -L.z)), 0.0) * (0.36 + snowAmt * 0.46);
       float shadowLift = 0.98 + snowAmt * 0.24 + islandMask * 0.18;
-
       vec3 lit = baseCol * (coolShadow * occ * shadowLift + bounce + sunCol * directSun * (1.02 + ridgeBoost * 0.16));
 
-      // Warm subtle runway & airbase spill light on island grass at night!
       if (uWeatherW.z > 0.01 && islandMask > 0.02) {
         float rwyGlow = (1.0 - smoothstep(18.0, 74.0, abs(rAcross))) * (1.0 - smoothstep(260.0, 315.0, abs(rAlong)));
         lit += baseCol * vec3(0.55, 0.42, 0.22) * rwyGlow * uWeatherW.z * 0.48;
       }
 
-      // Restrained ice-crystal micro-glitter on sunlit/moonlit snow + wet basalt shore sheen.
       vec3 H = normalize(L + V);
       float ndh = max(dot(N, H), 0.0);
       float crystalA = step(0.86, gNoise(wp * 2.80 + V.xz * 6.8));
       float crystalB = step(0.89, gNoise(wp * 6.20 - V.xz * 9.8));
       float specVis = mix(1.0, 0.28, uWeatherW.y);
-      float snowSparkle = snowAmt * sunVis * nearFade * specVis * (pow(ndh, 130.0) * 0.045 + pow(ndh, 240.0) * (crystalA * 0.20 + crystalB * 0.28));
-      float shoreSpec   = wetShore * sunVis * specVis * pow(ndh, 56.0) * 0.18;
-      lit += sunCol * (snowSparkle + shoreSpec);
+      lit += sunCol * (snowAmt * sunVis * nearFade * specVis * (pow(ndh, 130.0) * 0.045 + pow(ndh, 240.0) * (crystalA * 0.20 + crystalB * 0.28)) +
+                       wetShore * sunVis * specVis * pow(ndh, 56.0) * 0.18);
 
-      // ---- 4-Tier Layered Atmospheric Perspective & Weather-Consistent Valley Mist ----
       float sunAlign = pow(max(dot(-V, L), 0.0), 2.1);
       vec3 hazeCol = evalHazeColor(V, L, uWeatherW);
-
       float cldFogBoost = 1.0 + uWeatherW.y * 0.42;
-      float distDens = (uIsFarRange > 0.5 ? 0.00031 : 0.00021) * cldFogBoost;
-      float distFog = 1.0 - exp(-dist * distDens);
-      float altClear = clamp(p.y / 700.0, 0.0, 1.0);
-      float aerialFog = distFog * mix(1.0, 0.54, altClear);
-
-      float heightMist = exp(-max(p.y, 0.0) * mix(0.0102, 0.0076, uWeatherW.y));
-      float valleyMist = (1.0 - exp(-dist * mix(0.00050, 0.00072, uWeatherW.y))) * heightMist * mix(0.60, 0.78, uWeatherW.y);
+      float distFog = 1.0 - exp(-dist * (uIsFarRange > 0.5 ? 0.00031 : 0.00021) * cldFogBoost);
+      float aerialFog = distFog * mix(1.0, 0.54, clamp(p.y / 700.0, 0.0, 1.0));
+      float valleyMist = (1.0 - exp(-dist * mix(0.00050, 0.00072, uWeatherW.y))) * exp(-max(p.y, 0.0) * mix(0.0102, 0.0076, uWeatherW.y)) * mix(0.60, 0.78, uWeatherW.y);
       float totalFog = clamp(max(aerialFog, valleyMist), 0.0, 0.88);
-
-      vec3 vSun = mix(vec3(0.42, 0.43, 0.68), vec3(1.00, 0.71, 0.46), sunAlign * 0.78);
-      vec3 vCld = mix(vec3(0.58, 0.64, 0.72), vec3(0.84, 0.86, 0.88), sunAlign * 0.45 + 0.25);
-      vec3 vAur = vec3(0.045, 0.125, 0.165);
-      vec3 valleyCol = vSun * uWeatherW.x + vCld * uWeatherW.y + vAur * uWeatherW.z;
-      vec3 mixFogCol = mix(hazeCol, valleyCol, clamp(valleyMist * 1.45, 0.0, 0.74));
-
-      vec3 finalCol = mix(lit, mixFogCol, totalFog);
-      finalCol = acesTone(finalCol * 0.94);
-      gl_FragColor = vec4(finalCol, 1.0);
+      vec3 valleyCol = mix(vec3(0.42, 0.43, 0.68), vec3(1.00, 0.71, 0.46), sunAlign * 0.78) * uWeatherW.x +
+                       mix(vec3(0.58, 0.64, 0.72), vec3(0.84, 0.86, 0.88), sunAlign * 0.45 + 0.25) * uWeatherW.y +
+                       vec3(0.045, 0.125, 0.165) * uWeatherW.z;
+      gl_FragColor = vec4(acesTone(mix(lit, mix(hazeCol, valleyCol, clamp(valleyMist * 1.45, 0.0, 0.74)), totalFog) * 0.94), 1.0);
     }
   `;
 
@@ -779,20 +731,12 @@
 
       float ndl = max(dot(N, L), 0.0) * mix(mix(0.45, 1.0, sunVis), 1.0, uWeatherW.y * 0.55);
       float ndv = max(dot(N, V), 0.0);
-
-      vec3 sunCol = vec3(1.52, 1.02, 0.56) * uWeatherW.x +
-                    vec3(0.86, 0.90, 0.96) * uWeatherW.y +
-                    vec3(0.42, 0.62, 0.88) * uWeatherW.z;
-      vec3 skyAmbSun = mix(vec3(0.18, 0.22, 0.40), vec3(0.36, 0.42, 0.62), N.y * 0.5 + 0.5);
-      vec3 skyAmbCld = mix(vec3(0.32, 0.37, 0.46), vec3(0.58, 0.64, 0.74), N.y * 0.5 + 0.5);
-      vec3 skyAmbAur = mix(vec3(0.055, 0.105, 0.195), vec3(0.115, 0.285, 0.295), N.y * 0.5 + 0.5);
-      vec3 skyAmb = skyAmbSun * uWeatherW.x + skyAmbCld * uWeatherW.y + skyAmbAur * uWeatherW.z;
-
+      vec3 sunCol = evalWeatherSun(uWeatherW, 0.92);
+      vec3 skyAmb = evalWeatherAmbient(N.y * 0.5 + 0.5, uWeatherW);
       vec3 fillCol = vec3(0.24, 0.17, 0.13) * uWeatherW.x + vec3(0.18, 0.20, 0.25) * uWeatherW.y + vec3(0.08, 0.26, 0.22) * uWeatherW.z;
-      vec3 warmFill = fillCol * max(dot(N, vec3(-L.x, 0.28, -L.z)), 0.0) * 0.34;
-      vec3 lit = baseCol * (skyAmb * (1.08 - metallic * 0.35) + warmFill + sunCol * ndl);
+      vec3 lit = baseCol * (skyAmb * (1.08 - metallic * 0.35) + fillCol * max(dot(N, vec3(-L.x, 0.28, -L.z)), 0.0) * 0.34 + sunCol * ndl);
 
-      // Nighttime runway edge/centerline spill, warm apron floodlights, and aircraft landing-light beam on RWY 07 tarmac!
+      // Nighttime runway edge/centerline spill, warm apron floodlights, and aircraft nose landing-light beam.
       if (uWeatherW.z > 0.01 && (uSurfaceMode > 1.5 && uSurfaceMode < 2.5 || uSurfaceMode < 0.5)) {
         vec2 rRelN = vWorldPos.xz - uRwyCenter.xz;
         float rAlongN = dot(rRelN, uRwyDir);
@@ -805,7 +749,6 @@
         vec3 rwyNightLight = vec3(0.95, 0.80, 0.50) * (edgeGlow * 0.55 + apronGlow * 0.58) +
                              vec3(0.86, 0.92, 1.0) * ctrGlow +
                              vec3(0.18, 0.95, 0.48) * thrGlow * 0.65;
-        // Aircraft nose landing-light beam sweeping forward across RWY 07 asphalt.
         if (uJetLightOn > 0.5) {
           vec2 toFrag = vWorldPos.xz - uJetLightPos.xz;
           float fwdD = dot(toFrag, uJetLightDir);
@@ -817,55 +760,40 @@
         lit += baseCol * rwyNightLight * uWeatherW.z;
       }
 
-      // Schlick Fresnel environment reflection + specular highlight (weather-consistent!).
       vec3 R = reflect(-V, N);
       vec3 envRefl = evalSkyGradient(R, L, uWeatherW);
       float fresnel = pow(1.0 - ndv, 3.4);
       if (envMix > 0.01) {
         if (uSurfaceMode > 2.5 && uSurfaceMode < 3.5) {
           vec3 skyR = evalSkyGradient(normalize(vec3(R.x, max(R.y, 0.06), R.z)), L, uWeatherW);
-          float glassFres = pow(1.0 - ndv, 4.2);
-          float reflWeight = clamp(0.05 + glassFres * 0.88, 0.0, 0.94);
-          lit = mix(lit * 0.55, skyR * vec3(1.05, 0.98, 0.94), reflWeight);
-          vec3 Hc = normalize(L + V);
-          lit += mix(vec3(1.15, 0.94, 0.72), vec3(0.60, 0.96, 0.88), uWeatherW.z) * pow(max(dot(N, Hc), 0.0), 72.0) * 0.42;
+          lit = mix(lit * 0.55, skyR * vec3(1.05, 0.98, 0.94), clamp(0.05 + pow(1.0 - ndv, 4.2) * 0.88, 0.0, 0.94));
+          lit += mix(vec3(1.15, 0.94, 0.72), vec3(0.60, 0.96, 0.88), uWeatherW.z) * pow(max(dot(N, normalize(L + V)), 0.0), 72.0) * 0.42;
         } else if (uSurfaceMode > 3.5) {
-          float reflWeight = clamp(0.38 + fresnel * 0.54, 0.0, 0.90);
-          lit = mix(lit, envRefl * (baseCol * 1.45 + 0.15), reflWeight);
+          lit = mix(lit, envRefl * (baseCol * 1.45 + 0.15), clamp(0.38 + fresnel * 0.54, 0.0, 0.90));
         } else {
-          float reflWeight = clamp(envMix * (0.24 + fresnel * 0.92), 0.0, 0.62);
-          lit = mix(lit, envRefl, reflWeight);
+          lit = mix(lit, envRefl, clamp(envMix * (0.24 + fresnel * 0.92), 0.0, 0.62));
         }
       }
 
-      vec3 H = normalize(L + V);
-      float ndh = max(dot(N, H), 0.0);
-      vec3 specTint = mix(sunCol, sunCol * (baseCol * 1.2 + 0.25), metallic);
-      float specScale = mix(1.0, 0.42, uWeatherW.y);
-      lit += specTint * pow(ndh, specPow) * specAmt * sunVis * specScale;
+      float ndh = max(dot(N, normalize(L + V)), 0.0);
+      lit += mix(sunCol, sunCol * (baseCol * 1.2 + 0.25), metallic) * pow(ndh, specPow) * specAmt * sunVis * mix(1.0, 0.42, uWeatherW.y);
 
       if (uSurfaceMode > 0.5 && uSurfaceMode < 1.5) {
-        // Subtle weather-matched rim along aircraft wings & chined fuselage curves (warm gold / silver / aurora cyan!).
         vec3 rimCol = vec3(1.0, 0.76, 0.46) * uWeatherW.x + vec3(0.84, 0.90, 0.98) * uWeatherW.y + vec3(0.28, 0.92, 0.78) * uWeatherW.z;
         lit += rimCol * pow(1.0 - ndv, 3.0) * mix(0.26, 0.42, uWeatherW.z);
       }
 
-      // Atmospheric haze matching terrain.
-      vec3 fogCol = evalHazeColor(V, L, uWeatherW);
       float fog = 1.0 - exp(-dist * 0.00024 * (1.0 + uWeatherW.y * 0.42));
-      vec3 finalCol = mix(lit, fogCol, clamp(fog, 0.0, 0.84));
-      finalCol = acesTone(finalCol * 0.96);
-
-      gl_FragColor = vec4(finalCol, 1.0);
+      gl_FragColor = vec4(acesTone(mix(lit, evalHazeColor(V, L, uWeatherW), clamp(fog, 0.0, 0.84)) * 0.96), 1.0);
     }
   `;
 
-  // ---- 4a. True 3D Volumetric Branching Alpine Trees Shader (Bark Furrows, Layered Needles, Branch-Tip Snow) ----
+  // ---- 4a. True 3D Volumetric Branching Alpine Trees Shader ----
   const TREE_VS = `
     attribute vec3 aPos;
     attribute vec3 aNorm;
     attribute vec3 aCol;
-    attribute vec2 aMatAo; // x=mat (0 bark, 1 needles, 2 snow), y=baked canopy AO
+    attribute vec2 aMatAo;
     uniform mat4 uVP;
     varying vec3 vWorldPos;
     varying vec3 vNormal;
@@ -903,8 +831,7 @@
       float mat = vMatAo.x;
       float ao  = clamp(vMatAo.y, 0.24, 1.0);
 
-      vec2 wmUV = (p.xz - uWorldMin) / uWorldSpan;
-      vec4 wm = texture2D(uWorldMap, clamp(wmUV, 0.002, 0.998));
+      vec4 wm = texture2D(uWorldMap, clamp((p.xz - uWorldMin) / uWorldSpan, 0.002, 0.998));
       float sunVis = mix(0.32, 1.0, wm.r);
       float skyAO  = max(wm.g, 0.42);
       float nearFade = 1.0 - smoothstep(45.0, 360.0, dist);
@@ -913,44 +840,31 @@
       float backlit = 0.0;
       float spec = 0.0;
       if (mat < 0.5) {
-        // Bark: vertical procedural bark fissures & lichen flecks (matte wood!).
         float furrow = gNoise(vec2((p.x + p.z) * 5.8, p.y * 1.4));
         float fineBark = gNoise(vec2((p.x - p.z) * 14.0, p.y * 4.5)) * nearFade;
         col *= 0.74 + 0.34 * furrow + 0.16 * (fineBark - 0.5);
       } else if (mat < 1.5) {
-        // Layered 3D conifer needles: multi-scale pine-spray micro-dapple + soft backlit subsurface glow!
         float nSpray = fbm3(p.xz * 1.35 + vec2(p.y * 0.95, -p.y * 0.75));
         float nTwig  = gNoise(p.xz * 5.4 + vec2(p.y * 4.2, p.y * 2.1)) * nearFade;
         col *= 0.78 + 0.32 * nSpray + 0.24 * (nTwig - 0.5);
         N = normalize(N + vec3((nSpray - 0.5) * 0.36, (nTwig - 0.5) * 0.24, (nTwig - 0.5) * 0.36));
         backlit = pow(max(dot(-V, L), 0.0), 2.6) * sunVis * 0.40 * (0.4 + 0.6 * ao);
       } else {
-        // Branch-tip alpine snow cushions: crisp micro-grain + restrained sunlit crystal glints.
         float sGrain = gNoise(p.xz * 4.2 + p.yy * 3.1) * nearFade;
         col *= 0.92 + 0.14 * (sGrain - 0.5);
-        vec3 H = normalize(L + V);
-        spec = pow(max(dot(N, H), 0.0), 84.0) * sunVis * mix(0.24, 0.06, uWeatherW.y);
+        spec = pow(max(dot(N, normalize(L + V)), 0.0), 84.0) * sunVis * mix(0.24, 0.06, uWeatherW.y);
       }
 
-      // Wrap diffuse lighting keeps dense conifer boughs volumetric & readable from all angles!
       float wrap = mat < 0.5 ? 0.15 : 0.36;
       float ndl = max((dot(N, L) + wrap) / (1.0 + wrap), 0.0) * mix(sunVis, 0.85, uWeatherW.y * 0.5);
-      vec3 sunCol = vec3(1.68, 1.08, 0.56) * uWeatherW.x +
-                    vec3(0.88, 0.92, 0.98) * uWeatherW.y +
-                    vec3(0.38, 0.58, 0.86) * uWeatherW.z;
-      vec3 ambCol = (mix(vec3(0.20, 0.26, 0.46), vec3(0.34, 0.42, 0.66), N.y * 0.5 + 0.5) * uWeatherW.x +
-                     mix(vec3(0.30, 0.36, 0.46), vec3(0.56, 0.63, 0.74), N.y * 0.5 + 0.5) * uWeatherW.y +
-                     mix(vec3(0.045, 0.095, 0.175), vec3(0.105, 0.285, 0.265), N.y * 0.5 + 0.5) * uWeatherW.z) * skyAO;
-
+      vec3 sunCol = evalWeatherSun(uWeatherW, 0.96);
+      vec3 ambCol = evalWeatherAmbient(N.y * 0.5 + 0.5, uWeatherW) * skyAO;
       vec3 lit = col * (ambCol * ao + sunCol * (ndl * (0.52 + 0.48 * ao) + backlit)) + sunCol * spec;
 
-      vec3 fogCol = evalHazeColor(V, L, uWeatherW);
       float cldFogBoost = 1.0 + uWeatherW.y * 0.42;
       float distFog = 1.0 - exp(-dist * 0.00026 * cldFogBoost);
       float valleyMist = (1.0 - exp(-dist * 0.00046 * cldFogBoost)) * exp(-max(p.y, 0.0) * 0.011) * mix(0.52, 0.72, uWeatherW.y);
-      vec3 finalCol = mix(lit, fogCol, clamp(max(distFog, valleyMist), 0.0, 0.86));
-      finalCol = acesTone(finalCol * 0.95);
-      gl_FragColor = vec4(finalCol, 1.0);
+      gl_FragColor = vec4(acesTone(mix(lit, evalHazeColor(V, L, uWeatherW), clamp(max(distFog, valleyMist), 0.0, 0.86)) * 0.95), 1.0);
     }
   `;
 
@@ -1300,12 +1214,12 @@
     }
   `;
 
-  // ---- 6b. True 3D Drifting Volumetric Multi-Puff Cumulus & Alpine Cloud Sea Shader ----
+  // ---- 6b. Sculpted 3D Drifting Volumetric Multi-Puff Clouds ----
   const VOL_CLOUD_VS = `
     attribute vec3 aCenter;
     attribute vec2 aCorner;
-    attribute vec3 aMeta;  // x=radius, y=heightFrac (0 base..1 crown), z=tier (0 valley, 1 mid, 2 high)
-    attribute vec3 aDrift; // x=seed, y=driftSpeed, z=baseAlpha
+    attribute vec3 aMeta;
+    attribute vec3 aDrift;
     uniform mat4 uVP;
     uniform vec3 uCamRight;
     uniform vec3 uCamUp;
@@ -1315,15 +1229,10 @@
     varying vec3 vMeta;
     varying vec2 vSeedAlpha;
     void main() {
-      // Smooth continuous wind drift wrapping cleanly inside the alpine arena!
-      vec2 wind = vec2(0.86, -0.51);
       float span = 5200.0;
-      vec2 drifted = aCenter.xz + wind * (uTime * aDrift.y);
-      drifted = mod(drifted + span * 0.5, span) - span * 0.5;
-      float bobY = sin(uTime * 0.25 + aDrift.x) * 2.2;
-      vec3 center = vec3(drifted.x, aCenter.y + bobY, drifted.y);
-      float rad = aMeta.x;
-      vec3 wp = center + uCamRight * (aCorner.x * rad * 1.24) + uCamUp * (aCorner.y * rad * 0.86);
+      vec2 drifted = mod(aCenter.xz + vec2(0.86, -0.51) * (uTime * aDrift.y) + span * 0.5, span) - span * 0.5;
+      vec3 center = vec3(drifted.x, aCenter.y + sin(uTime * 0.25 + aDrift.x) * 2.2, drifted.y);
+      vec3 wp = center + uCamRight * (aCorner.x * aMeta.x * 1.24) + uCamUp * (aCorner.y * aMeta.x * 0.86);
       vUv = aCorner;
       vWorldPos = wp;
       vMeta = aMeta;
@@ -1347,58 +1256,34 @@
     void main() {
       float r2 = dot(vUv, vUv);
       if (r2 > 1.0) discard;
-
       float dist = length(uCamPos - vWorldPos);
-      float nearSoft = smoothstep(55.0, 210.0, dist);
-      float farSoft  = 1.0 - smoothstep(3200.0, 4800.0, dist);
-      if (nearSoft * farSoft < 0.01) discard;
+      float rangeFade = smoothstep(55.0, 210.0, dist) * (1.0 - smoothstep(3200.0, 4800.0, dist));
+      if (rangeFade < 0.01) discard;
 
-      float seed = vSeedAlpha.x;
-      float tier = vMeta.z;
-      float hFrac = vMeta.y;
-
-      vec2 nUv = vUv * 1.45 + vec2(seed * 0.37, -seed * 0.53) + vec2(uTime * 0.014, -uTime * 0.008);
-      float n1 = fbm3(nUv);
-      float n2 = gNoise(nUv * 2.7 + vec2(3.1, -2.4));
-      float billow = n1 * 0.72 + n2 * 0.28;
-      float radial = 1.0 - sqrt(r2);
-      float shape = smoothstep(0.06, 0.58, radial * 0.82 + (billow - 0.44) * 0.62);
+      vec2 nUv = vUv * 1.45 + vec2(vSeedAlpha.x * 0.37, -vSeedAlpha.x * 0.53) + vec2(uTime * 0.014, -uTime * 0.008);
+      float billow = fbm3(nUv) * 0.72 + gNoise(nUv * 2.7 + vec2(3.1, -2.4)) * 0.28;
+      float shape = smoothstep(0.06, 0.58, (1.0 - sqrt(r2)) * 0.82 + (billow - 0.44) * 0.62);
       if (shape < 0.01) discard;
 
-      float isValley = 1.0 - step(0.5, tier);
-      float tierVisSun = mix(0.24, 0.92, 1.0 - isValley);
-      float tierVisCld = mix(0.96, 0.72, 1.0 - isValley);
-      float tierVisAur = mix(0.12, 0.22, 1.0 - isValley);
-      float weatherVis = tierVisSun * uWeatherW.x + tierVisCld * uWeatherW.y + tierVisAur * uWeatherW.z;
-      float alpha = shape * vSeedAlpha.y * weatherVis * nearSoft * farSoft * mix(0.68, 0.78, uWeatherW.y);
+      float isHigh = step(0.5, vMeta.z);
+      float weatherVis = mix(0.24, 0.92, isHigh) * uWeatherW.x + mix(0.96, 0.72, isHigh) * uWeatherW.y + mix(0.12, 0.22, isHigh) * uWeatherW.z;
+      float alpha = shape * vSeedAlpha.y * weatherVis * rangeFade * mix(0.68, 0.78, uWeatherW.y);
       if (alpha < 0.008) discard;
 
       vec3 V = normalize(uCamPos - vWorldPos);
       vec3 L = normalize(uSunDir);
       float sunAlign = max(dot(-V, L), 0.0);
       float hgScatter = pow(sunAlign, 3.0) * 0.58 + pow(sunAlign, 12.0) * 0.45;
-      float topShade = clamp(hFrac * 0.54 + (vUv.y * 0.5 + 0.5) * 0.46 + (billow - 0.5) * 0.34, 0.0, 1.0);
+      float topShade = clamp(vMeta.y * 0.54 + (vUv.y * 0.5 + 0.5) * 0.46 + (billow - 0.5) * 0.34, 0.0, 1.0);
 
-      vec3 shSun = vec3(0.26, 0.25, 0.46);
-      vec3 ltSun = vec3(1.22, 0.86, 0.54);
-      vec3 cSun  = mix(shSun, ltSun, clamp(smoothstep(0.14, 0.86, topShade) * 0.86 + hgScatter * 0.55, 0.0, 1.0));
-      cSun += vec3(1.16, 0.78, 0.42) * hgScatter * (1.0 - shape * 0.42) * 0.46;
-
-      // Dramatic volumetric cloud-sea contrast: deep cool slate undersides -> luminous creamy white cauliflower tops!
-      vec3 shCld = vec3(0.32, 0.39, 0.50);
-      vec3 ltCld = vec3(1.04, 1.05, 1.08);
-      vec3 cCld  = mix(shCld, ltCld, clamp(smoothstep(0.12, 0.84, topShade) * 0.92 + hgScatter * 0.26, 0.0, 1.0));
-
-      vec3 shAur = vec3(0.024, 0.044, 0.095);
-      vec3 ltAur = vec3(0.105, 0.280, 0.300);
-      vec3 cAur  = mix(shAur, ltAur, clamp(topShade * 0.72 + hgScatter * 0.30, 0.0, 1.0));
+      vec3 cSun = mix(vec3(0.26, 0.25, 0.46), vec3(1.22, 0.86, 0.54), clamp(smoothstep(0.14, 0.86, topShade) * 0.86 + hgScatter * 0.55, 0.0, 1.0)) +
+                  vec3(1.16, 0.78, 0.42) * hgScatter * (1.0 - shape * 0.42) * 0.46;
+      vec3 cCld = mix(vec3(0.32, 0.39, 0.50), vec3(1.04, 1.05, 1.08), clamp(smoothstep(0.12, 0.84, topShade) * 0.92 + hgScatter * 0.26, 0.0, 1.0));
+      vec3 cAur = mix(vec3(0.024, 0.044, 0.095), vec3(0.105, 0.280, 0.300), clamp(topShade * 0.72 + hgScatter * 0.30, 0.0, 1.0));
 
       vec3 col = cSun * uWeatherW.x + cCld * uWeatherW.y + cAur * uWeatherW.z;
-      vec3 fogCol = evalHazeColor(V, L, uWeatherW);
-      float fog = 1.0 - exp(-dist * 0.00016);
-      col = mix(col, fogCol, clamp(fog, 0.0, 0.58));
-      col = acesTone(col * 0.95);
-      gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+      col = mix(col, evalHazeColor(V, L, uWeatherW), clamp(1.0 - exp(-dist * 0.00016), 0.0, 0.58));
+      gl_FragColor = vec4(acesTone(col * 0.95), clamp(alpha, 0.0, 0.92));
     }
   `;
 
@@ -1693,7 +1578,7 @@
     const worldMinXZ  = new Float32Array([CFG.WORLD.minX, CFG.WORLD.minZ]);
     const worldSpanXZ = new Float32Array([CFG.WORLD.maxX - CFG.WORLD.minX, CFG.WORLD.maxZ - CFG.WORLD.minZ]);
 
-    // Smooth weather interpolation state (snaps on boot/preset reload, smoothly blends on live [T] switch!).
+    // Weather interpolation state (snaps on boot/preset reload, smoothly blends on live [T] switch).
     const weatherState = {
       initialized: false,
       w: [1, 0, 0],
@@ -1710,14 +1595,12 @@
         weatherState.w[i] = M.lerp(weatherState.w[i], cfgW.weights[i], k);
         weatherState.sunDir[i] = M.lerp(weatherState.sunDir[i], cfgW.sunDir[i], k);
       }
-      const wSum = weatherState.w[0] + weatherState.w[1] + weatherState.w[2] || 1;
-      weatherState.w[0] /= wSum;
-      weatherState.w[1] /= wSum;
-      weatherState.w[2] /= wSum;
+      const wSum = (weatherState.w[0] + weatherState.w[1] + weatherState.w[2]) || 1;
       const sLen = Math.hypot(weatherState.sunDir[0], weatherState.sunDir[1], weatherState.sunDir[2]) || 1;
-      weatherState.sunDir[0] /= sLen;
-      weatherState.sunDir[1] /= sLen;
-      weatherState.sunDir[2] /= sLen;
+      for (let i = 0; i < 3; i++) {
+        weatherState.w[i] /= wSum;
+        weatherState.sunDir[i] /= sLen;
+      }
       weatherState.initialized = true;
     }
 
@@ -1802,23 +1685,18 @@
       gl.uniform3fv(gl.getUniformLocation(treeProg, 'uWeatherW'), weatherState.w);
       gl.uniform2fv(gl.getUniformLocation(treeProg, 'uWorldMin'), worldMinXZ);
       gl.uniform2fv(gl.getUniformLocation(treeProg, 'uWorldSpan'), worldSpanXZ);
-      const aPos   = gl.getAttribLocation(treeProg, 'aPos');
-      const aNorm  = gl.getAttribLocation(treeProg, 'aNorm');
-      const aCol   = gl.getAttribLocation(treeProg, 'aCol');
+      const aPos = gl.getAttribLocation(treeProg, 'aPos');
+      const aNorm = gl.getAttribLocation(treeProg, 'aNorm');
+      const aCol = gl.getAttribLocation(treeProg, 'aCol');
       const aMatAo = gl.getAttribLocation(treeProg, 'aMatAo');
-      const stride = 44;
       for (let i = 0; i < bufs.length; i++) {
         const b = bufs[i];
         if (!b.indexCount) continue;
         gl.bindBuffer(gl.ARRAY_BUFFER, b.vbo);
-        gl.enableVertexAttribArray(aPos);
-        gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, stride, 0);
-        gl.enableVertexAttribArray(aNorm);
-        gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, stride, 12);
-        gl.enableVertexAttribArray(aCol);
-        gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, stride, 24);
-        gl.enableVertexAttribArray(aMatAo);
-        gl.vertexAttribPointer(aMatAo, 2, gl.FLOAT, false, stride, 36);
+        gl.enableVertexAttribArray(aPos);   gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 44, 0);
+        gl.enableVertexAttribArray(aNorm);  gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 44, 12);
+        gl.enableVertexAttribArray(aCol);   gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 44, 24);
+        gl.enableVertexAttribArray(aMatAo); gl.vertexAttribPointer(aMatAo, 2, gl.FLOAT, false, 44, 36);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b.ibo);
         gl.drawElements(gl.TRIANGLES, b.indexCount, gl.UNSIGNED_SHORT, 0);
       }

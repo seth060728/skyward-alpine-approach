@@ -493,59 +493,46 @@
     ctx.restore();
   }
 
-  // ---- Cached Offscreen Topographic Terrain Minimap Canvas (built once from exact 3D WorldMap!) ----
+  // ---- Cached Offscreen Topographic Minimap Canvas (built once from 3D WorldMap) ----
   let minimapCanvas = null;
   function getMinimapCanvas() {
     if (minimapCanvas) return minimapCanvas;
     const wm = TERRAIN.getWorldMap();
-    const mw = 256;
-    const mh = 192;
+    const mw = 256, mh = 192;
     const cv = document.createElement('canvas');
     cv.width = mw;
     cv.height = mh;
     const mctx = cv.getContext('2d');
     const img = mctx.createImageData(mw, mh);
     const out = img.data;
-
     for (let y = 0; y < mh; y++) {
       const sz = Math.min(wm.height - 1, Math.floor((y / mh) * wm.height));
       for (let x = 0; x < mw; x++) {
         const sx = Math.min(wm.width - 1, Math.floor((x / mw) * wm.width));
         const idx = (sz * wm.width + sx) * 4;
-        const hNorm = wm.data[idx + 2] / 255;
+        const h = (wm.data[idx + 2] / 255) * 620.0 - 30.0;
         const sunV = wm.data[idx] / 255;
-        const h = hNorm * 620.0 - 30.0;
         let r, g, b;
         if (h <= 0.4) {
           const d = M.clamp(-h / 26.0, 0, 1);
-          r = M.lerp(18, 6, d);
-          g = M.lerp(66, 28, d);
-          b = M.lerp(96, 52, d);
+          r = M.lerp(18, 6, d); g = M.lerp(66, 28, d); b = M.lerp(96, 52, d);
         } else if (h < 4.5) {
           r = 44; g = 112; b = 122;
         } else if (h < 62) {
           const t = (h - 4.5) / 57.5;
-          r = M.lerp(24, 42, t);
-          g = M.lerp(62, 82, t);
-          b = M.lerp(52, 64, t);
+          r = M.lerp(24, 42, t); g = M.lerp(62, 82, t); b = M.lerp(52, 64, t);
         } else if (h < 145) {
           const t = (h - 62) / 83;
-          r = M.lerp(54, 96, t);
-          g = M.lerp(76, 114, t);
-          b = M.lerp(92, 134, t);
+          r = M.lerp(54, 96, t); g = M.lerp(76, 114, t); b = M.lerp(92, 134, t);
         } else {
           const t = M.clamp((h - 145) / 140, 0, 1);
-          r = M.lerp(132, 214, t);
-          g = M.lerp(164, 232, t);
-          b = M.lerp(190, 246, t);
+          r = M.lerp(132, 214, t); g = M.lerp(164, 232, t); b = M.lerp(190, 246, t);
         }
-        // Subtle hillshade & elevation contour lines every 55m.
-        const shade = h > 0.4 ? (0.82 + sunV * 0.30) : 1.0;
-        const contour = h > 12 && ((h % 55) < 3.6) ? 1.18 : 1.0;
+        const mul = (h > 0.4 ? (0.82 + sunV * 0.30) : 1.0) * (h > 12 && ((h % 55) < 3.6) ? 1.18 : 1.0);
         const o = (y * mw + x) * 4;
-        out[o + 0] = M.clamp(Math.round(r * shade * contour), 0, 255);
-        out[o + 1] = M.clamp(Math.round(g * shade * contour), 0, 255);
-        out[o + 2] = M.clamp(Math.round(b * shade * contour), 0, 255);
+        out[o + 0] = M.clamp(Math.round(r * mul), 0, 255);
+        out[o + 1] = M.clamp(Math.round(g * mul), 0, 255);
+        out[o + 2] = M.clamp(Math.round(b * mul), 0, 255);
         out[o + 3] = 255;
       }
     }
@@ -554,7 +541,7 @@
     return minimapCanvas;
   }
 
-  // ---- Calibrated Aviation Attitude Indicator / Artificial Horizon (ADI) ----
+  // ---- Calibrated Aviation Attitude Indicator (ADI) ----
   function drawAttitudeGauge(ctx, x, y, w, h, state) {
     ctx.save();
     roundRectPath(ctx, x, y, w, h, 8);
@@ -567,38 +554,29 @@
     const cx = x + w * 0.5;
     const cy = y + h * 0.55;
     const rad = Math.min(w * 0.42, h * 0.40);
+    const pitchDeg = state.pitch * CFG.RAD_TO_DEG;
 
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, rad, 0, Math.PI * 2);
     ctx.clip();
-
     ctx.translate(cx, cy);
     ctx.rotate(-state.roll);
-    const pxPerDeg = rad / 30;
-    const pitchDeg = state.pitch * CFG.RAD_TO_DEG;
-    const pitchPx = M.clamp(pitchDeg, -40, 40) * pxPerDeg;
 
-    // Sky hemisphere gradient (adapts cleanly to weather readability).
+    const pxPerDeg = rad / 30;
+    const pitchPx = M.clamp(pitchDeg, -40, 40) * pxPerDeg;
     const skyGrad = ctx.createLinearGradient(0, -rad * 1.6 + pitchPx, 0, pitchPx);
-    if (state.weather === 'aurora') {
-      skyGrad.addColorStop(0.0, '#07223e');
-      skyGrad.addColorStop(1.0, '#14627a');
-    } else {
-      skyGrad.addColorStop(0.0, '#0e3c72');
-      skyGrad.addColorStop(1.0, '#2a7ec2');
-    }
+    skyGrad.addColorStop(0.0, state.weather === 'aurora' ? '#07223e' : '#0e3c72');
+    skyGrad.addColorStop(1.0, state.weather === 'aurora' ? '#14627a' : '#2a7ec2');
     ctx.fillStyle = skyGrad;
     ctx.fillRect(-rad * 1.8, -rad * 1.8 + pitchPx, rad * 3.6, rad * 1.8);
 
-    // Ground hemisphere gradient.
     const gndGrad = ctx.createLinearGradient(0, pitchPx, 0, rad * 1.6 + pitchPx);
     gndGrad.addColorStop(0.0, '#8a5528');
     gndGrad.addColorStop(1.0, '#442611');
     ctx.fillStyle = gndGrad;
     ctx.fillRect(-rad * 1.8, pitchPx, rad * 3.6, rad * 1.8);
 
-    // Crisp horizon line & calibrated pitch ladder (-20..+20 deg).
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.7;
     ctx.beginPath();
@@ -620,24 +598,17 @@
       ctx.lineTo(hw, py);
       ctx.stroke();
       if (major) {
-        ctx.textAlign = 'right';
-        ctx.fillText(String(Math.abs(d)), -hw - 3, py + 3);
-        ctx.textAlign = 'left';
-        ctx.fillText(String(Math.abs(d)), hw + 3, py + 3);
+        ctx.textAlign = 'right'; ctx.fillText(String(Math.abs(d)), -hw - 3, py + 3);
+        ctx.textAlign = 'left';  ctx.fillText(String(Math.abs(d)), hw + 3, py + 3);
       }
     }
-
-    // Rotating top bank pointer triangle along inner roll arc.
-    ctx.fillStyle = '#ffc857';
+    ctx.fillStyle = COL_AMBER;
     ctx.beginPath();
-    ctx.moveTo(0, -rad + 3);
-    ctx.lineTo(-4, -rad + 9);
-    ctx.lineTo(4, -rad + 9);
+    ctx.moveTo(0, -rad + 3); ctx.lineTo(-4, -rad + 9); ctx.lineTo(4, -rad + 9);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
-    // Fixed upper roll bank scale ticks (0, ±10, ±20, ±30, ±45, ±60 deg).
     ctx.save();
     ctx.translate(cx, cy);
     for (const deg of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
@@ -652,46 +623,31 @@
     }
     ctx.restore();
 
-    // Fixed gold aircraft delta-wing reference symbol + center dot.
     ctx.strokeStyle = COL_AMBER;
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(cx - rad * 0.50, cy);
-    ctx.lineTo(cx - rad * 0.14, cy);
-    ctx.lineTo(cx - rad * 0.14, cy + 5);
-    ctx.moveTo(cx + rad * 0.50, cy);
-    ctx.lineTo(cx + rad * 0.14, cy);
-    ctx.lineTo(cx + rad * 0.14, cy + 5);
+    ctx.moveTo(cx - rad * 0.50, cy); ctx.lineTo(cx - rad * 0.14, cy); ctx.lineTo(cx - rad * 0.14, cy + 5);
+    ctx.moveTo(cx + rad * 0.50, cy); ctx.lineTo(cx + rad * 0.14, cy); ctx.lineTo(cx + rad * 0.14, cy + 5);
     ctx.stroke();
     ctx.fillStyle = COL_AMBER;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, 2.2, 0, Math.PI * 2); ctx.fill();
 
-    // Crisp outer bezel ring.
     ctx.strokeStyle = 'rgba(130, 225, 255, 0.56)';
     ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, rad, 0, Math.PI * 2); ctx.stroke();
 
-    // Clean corner digital readouts (ADI label, G-load, Pitch/Roll degrees).
     ctx.fillStyle = COL_HUD;
     ctx.font = '700 10px Consolas, "Courier New", monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('ADI', x + 7, y + 13);
+    ctx.textAlign = 'left';  ctx.fillText('ADI', x + 7, y + 13);
     ctx.textAlign = 'right';
     ctx.fillStyle = Math.abs(state.gLoad) > 3.2 ? COL_AMBER : '#b7f5e8';
     ctx.fillText(`${state.gLoad.toFixed(1)}G`, x + w - 7, y + 13);
 
     const rollDeg = Math.round(state.roll * CFG.RAD_TO_DEG);
-    const pSign = pitchDeg >= 0 ? '+' : '';
     ctx.font = '700 9px Consolas, "Courier New", monospace';
-    ctx.textAlign = 'left';
     ctx.fillStyle = '#9fd7e8';
-    ctx.fillText(`P${pSign}${Math.round(pitchDeg)}°`, x + 7, y + h - 5);
-    ctx.textAlign = 'right';
-    ctx.fillText(`R${rollDeg >= 0 ? '+' : ''}${rollDeg}°`, x + w - 7, y + h - 5);
+    ctx.textAlign = 'left';  ctx.fillText(`P${pitchDeg >= 0 ? '+' : ''}${Math.round(pitchDeg)}°`, x + 7, y + h - 5);
+    ctx.textAlign = 'right'; ctx.fillText(`R${rollDeg >= 0 ? '+' : ''}${rollDeg}°`, x + w - 7, y + h - 5);
     ctx.restore();
   }
 
@@ -705,12 +661,8 @@
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    const mapX = x + 6;
-    const mapY = y + 17;
-    const mapW = w - 12;
-    const mapH = h - 23;
-    const cx = mapX + mapW * 0.5;
-    const cy = mapY + mapH * 0.54;
+    const mapX = x + 6, mapY = y + 17, mapW = w - 12, mapH = h - 23;
+    const cx = mapX + mapW * 0.5, cy = mapY + mapH * 0.54;
     const rangeM = 1150;
     const scale = Math.min(mapW, mapH) * 0.48 / rangeM;
 
@@ -718,44 +670,26 @@
     roundRectPath(ctx, mapX, mapY, mapW, mapH, 5);
     ctx.clip();
 
-    // 1. Live heading-up topographic terrain & fjord water canvas underneath!
     const W = CFG.WORLD;
-    const worldW = W.maxX - W.minX;
-    const worldH = W.maxZ - W.minZ;
-    const topo = getMinimapCanvas();
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(-state.yaw);
     ctx.globalAlpha = 0.86;
-    ctx.drawImage(
-      topo,
-      (W.minX - state.pos[0]) * scale,
-      (W.minZ - state.pos[2]) * scale,
-      worldW * scale,
-      worldH * scale
-    );
+    ctx.drawImage(getMinimapCanvas(), (W.minX - state.pos[0]) * scale, (W.minZ - state.pos[2]) * scale, (W.maxX - W.minX) * scale, (W.maxZ - W.minZ) * scale);
     ctx.restore();
 
-    // Subtle dark tactical vignette + range rings for crisp overlay contrast.
     ctx.strokeStyle = 'rgba(82, 255, 214, 0.22)';
     ctx.lineWidth = 0.9;
     for (const f of [0.46, 0.92]) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, rangeM * scale * f, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy, rangeM * scale * f, 0, Math.PI * 2); ctx.stroke();
     }
 
-    const cosY = Math.cos(state.yaw);
-    const sinY = Math.sin(state.yaw);
+    const cosY = Math.cos(state.yaw), sinY = Math.sin(state.yaw);
     function toMap(wx, wz) {
-      const dx = wx - state.pos[0];
-      const dz = wz - state.pos[2];
-      const rx = dx * cosY + dz * sinY;
-      const rf = dx * sinY - dz * cosY;
-      return [cx + rx * scale, cy - rf * scale];
+      const dx = wx - state.pos[0], dz = wz - state.pos[2];
+      return [cx + (dx * cosY + dz * sinY) * scale, cy - (dx * sinY - dz * cosY) * scale];
     }
 
-    // 2. Planned full route line (all 8 rings -> RWY 07 threshold).
     const r0 = toMap(CFG.RUNWAY.threshold[0], CFG.RUNWAY.threshold[2]);
     const r1 = toMap(CFG.RUNWAY.departure[0], CFG.RUNWAY.departure[2]);
     ctx.strokeStyle = 'rgba(255, 200, 87, 0.50)';
@@ -764,106 +698,67 @@
     ctx.beginPath();
     for (let i = 0; i < CFG.RINGS.length; i++) {
       const rp = toMap(CFG.RINGS[i].pos[0], CFG.RINGS[i].pos[2]);
-      if (i === 0) ctx.moveTo(rp[0], rp[1]);
-      else ctx.lineTo(rp[0], rp[1]);
+      if (i === 0) ctx.moveTo(rp[0], rp[1]); else ctx.lineTo(rp[0], rp[1]);
     }
     ctx.lineTo(r0[0], r0[1]);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 3. Pilot breadcrumb flight path trail.
     if (state.flightTrail && state.flightTrail.length > 1) {
       ctx.strokeStyle = 'rgba(72, 209, 255, 0.72)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (let i = 0; i < state.flightTrail.length; i++) {
         const tp = toMap(state.flightTrail[i][0], state.flightTrail[i][1]);
-        if (i === 0) ctx.moveTo(tp[0], tp[1]);
-        else ctx.lineTo(tp[0], tp[1]);
+        if (i === 0) ctx.moveTo(tp[0], tp[1]); else ctx.lineTo(tp[0], tp[1]);
       }
       ctx.lineTo(cx, cy);
       ctx.stroke();
     }
 
-    // 4. RWY 07 runway strip with crisp threshold accent.
-    ctx.strokeStyle = '#06151c';
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    ctx.moveTo(r0[0], r0[1]);
-    ctx.lineTo(r1[0], r1[1]);
-    ctx.stroke();
-    ctx.strokeStyle = '#52ffd6';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(r0[0], r0[1]);
-    ctx.lineTo(r1[0], r1[1]);
-    ctx.stroke();
+    ctx.strokeStyle = '#06151c'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(r0[0], r0[1]); ctx.lineTo(r1[0], r1[1]); ctx.stroke();
+    ctx.strokeStyle = '#52ffd6'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(r0[0], r0[1]); ctx.lineTo(r1[0], r1[1]); ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(r0[0], r0[1], 2.5, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc(r0[0], r0[1], 2.5, 0, Math.PI * 2); ctx.fill();
 
-    // 5. All 8 target rings (cleared=dim green, active next=pulsing gold ring, upcoming=cyan).
     const pulse = 0.7 + 0.3 * Math.sin(state.time * 6.0);
     for (let i = 0; i < CFG.RINGS.length; i++) {
       const rp = toMap(CFG.RINGS[i].pos[0], CFG.RINGS[i].pos[2]);
       if (i < state.nextRing) {
         ctx.fillStyle = 'rgba(72, 240, 160, 0.55)';
-        ctx.beginPath();
-        ctx.arc(rp[0], rp[1], 2.2, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(rp[0], rp[1], 2.2, 0, Math.PI * 2); ctx.fill();
       } else if (i === state.nextRing) {
-        ctx.strokeStyle = `rgba(255, 209, 102, ${pulse.toFixed(2)})`;
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.arc(rp[0], rp[1], 6.0, 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 209, 102, ${pulse.toFixed(2)})`; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(rp[0], rp[1], 6.0, 0, Math.PI * 2); ctx.stroke();
         ctx.fillStyle = COL_AMBER;
-        ctx.beginPath();
-        ctx.arc(rp[0], rp[1], 3.3, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(rp[0], rp[1], 3.3, 0, Math.PI * 2); ctx.fill();
       } else {
         ctx.fillStyle = COL_CYAN;
-        ctx.beginPath();
-        ctx.arc(rp[0], rp[1], 2.6, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(rp[0], rp[1], 2.6, 0, Math.PI * 2); ctx.fill();
       }
     }
 
-    // 6. Player jet silhouette at center.
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#041218';
-    ctx.lineWidth = 1.1;
+    ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#041218'; ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 7);
-    ctx.lineTo(cx - 5.5, cy + 5.5);
-    ctx.lineTo(cx, cy + 2.5);
-    ctx.lineTo(cx + 5.5, cy + 5.5);
+    ctx.moveTo(cx, cy - 7); ctx.lineTo(cx - 5.5, cy + 5.5); ctx.lineTo(cx, cy + 2.5); ctx.lineTo(cx + 5.5, cy + 5.5);
     ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    ctx.fill(); ctx.stroke();
 
-    // 7. North compass indicator 'N' rotating along top perimeter.
     const nAng = -state.yaw - Math.PI * 0.5;
     const nr = Math.min(mapW, mapH) * 0.42;
     const nx = M.clamp(cx + Math.cos(nAng) * nr, mapX + 9, mapX + mapW - 9);
     const ny = M.clamp(cy + Math.sin(nAng) * nr, mapY + 10, mapY + mapH - 6);
-    ctx.fillStyle = 'rgba(6, 16, 26, 0.78)';
-    ctx.fillRect(nx - 6, ny - 6, 12, 11);
-    ctx.fillStyle = COL_AMBER;
-    ctx.font = '700 9px Consolas, "Courier New", monospace';
-    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(6, 16, 26, 0.78)'; ctx.fillRect(nx - 6, ny - 6, 12, 11);
+    ctx.fillStyle = COL_AMBER; ctx.font = '700 9px Consolas, "Courier New", monospace'; ctx.textAlign = 'center';
     ctx.fillText('N', nx, ny + 3);
     ctx.restore();
 
-    // Top bezel header: NAV MAP + RWY 07 distance.
-    ctx.fillStyle = COL_HUD;
-    ctx.font = '700 10px Consolas, "Courier New", monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('NAV MAP', x + 7, y + 13);
+    ctx.fillStyle = COL_HUD; ctx.font = '700 10px Consolas, "Courier New", monospace';
+    ctx.textAlign = 'left'; ctx.fillText('NAV MAP', x + 7, y + 13);
     const rwyDist = Math.hypot(CFG.RUNWAY.threshold[0] - state.pos[0], CFG.RUNWAY.threshold[2] - state.pos[2]);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = COL_AMBER;
+    ctx.textAlign = 'right'; ctx.fillStyle = COL_AMBER;
     ctx.fillText(`RWY ${rwyDist >= 1000 ? (rwyDist / 1000).toFixed(1) + 'K' : Math.round(rwyDist) + 'M'}`, x + w - 7, y + 13);
     ctx.restore();
   }

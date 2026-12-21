@@ -1917,7 +1917,6 @@
   }
 
   // Sculpted 3D multi-puff drifting volumetric clouds (11 floats/vert: center3, corner2, radius, hFrac, tier, seed, driftSpd, alpha).
-  // Tier 0 = low valley cloud-sea billows, Tier 1 = mid-altitude cumulus formations, Tier 2 = high alpine cloud banks.
   function buildVolumetricCloudsMesh() {
     const data = [];
     let seed = 88421;
@@ -1927,17 +1926,10 @@
     }
 
     const corners = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
-    function pushPuff(cx, cy, cz, radius, hFrac, tier, pSeed, driftSpd, alpha) {
-      for (let i = 0; i < 6; i++) {
-        data.push(cx, cy, cz, corners[i][0], corners[i][1], radius, hFrac, tier, pSeed, driftSpd, alpha);
-      }
-    }
-
     function addCumulusCluster(cx, cy, cz, spanX, spanY, spanZ, puffCount, tier, driftSpd, baseAlpha) {
       for (let i = 0; i < puffCount; i++) {
         const isCrown = i >= Math.floor(puffCount * 0.55);
-        const u = (rand() - 0.5) * 2.0;
-        const v = (rand() - 0.5) * 2.0;
+        const u = (rand() - 0.5) * 2.0, v = (rand() - 0.5) * 2.0;
         const radial = Math.min(1.0, Math.hypot(u, v));
         const px = cx + u * spanX * (isCrown ? 0.55 : 0.92);
         const pz = cz + v * spanZ * (isCrown ? 0.55 : 0.92);
@@ -1946,50 +1938,39 @@
           : M.clamp(0.08 + (1 - radial * 0.5) * 0.40 + rand() * 0.12, 0.0, 0.58);
         const py = cy + (hFrac - 0.32) * spanY;
         const rad = (isCrown ? 0.48 : 0.62) * Math.max(spanX, spanZ) * (0.48 + rand() * 0.34);
-        pushPuff(px, py, pz, rad, hFrac, tier, rand() * 100.0, driftSpd, baseAlpha * (0.82 + rand() * 0.32));
+        const pSeed = rand() * 100.0;
+        const pAlpha = baseAlpha * (0.82 + rand() * 0.32);
+        for (let k = 0; k < 6; k++) {
+          data.push(px, py, pz, corners[k][0], corners[k][1], rad, hFrac, tier, pSeed, driftSpd, pAlpha);
+        }
       }
     }
 
-    // Tier 0: Rich multi-layered valley Cloud Sea billows weaving between fjord canyon walls & snow peaks (prominent in Cloudy!).
+    // Tier 0: Valley Cloud Sea billows weaving around fjord walls & snow peaks.
     for (let i = 0; i < 56; i++) {
       const x = M.lerp(-1450, 1650, rand());
-      const cZ = fjordCenterZ(x);
-      const side = (i & 1) === 0 ? -1 : 1;
-      const distOff = (i < 30 ? (135 + rand() * 340) : (420 + rand() * 680));
-      const z = cZ + side * distOff;
-      // Keep RWY 07 immediate approach & runway deck clear so landing visibility stays crystal clear.
+      const z = fjordCenterZ(x) + ((i & 1) === 0 ? -1 : 1) * (i < 30 ? (135 + rand() * 340) : (420 + rand() * 680));
       const loc = worldToRunwayLocal(x, z);
       if (Math.abs(loc.along) < 390 && Math.abs(loc.across) < 175) continue;
-      const y = 52 + rand() * 58;
-      addCumulusCluster(x, y, z, 115 + rand() * 95, 38 + rand() * 26, 95 + rand() * 82, 8, 0.0, 3.4 + rand() * 2.4, 0.86);
+      addCumulusCluster(x, 52 + rand() * 58, z, 115 + rand() * 95, 38 + rand() * 26, 95 + rand() * 82, 8, 0.0, 3.4 + rand() * 2.4, 0.86);
     }
 
-    // Tier 1: Mid-altitude sculpted volumetric alpine cumulus formations drifting slowly over the fjord & distant passes.
+    // Tier 1: Mid-altitude drifting volumetric cumulus clusters framing alpine passes.
     const heroClouds = [
-      [120, 178, -260, 130, 48, 95],
-      [420, 196, -540, 155, 56, 110],
-      [-160, 162, -230, 125, 46, 95],
-      [980, 215, -490, 185, 62, 130],
-      [-760, 184, 410, 135, 50, 100],
-      [260, 168, 120, 145, 52, 105],
+      [120, 178, -260, 130, 48, 95],  [420, 196, -540, 155, 56, 110], [-160, 162, -230, 125, 46, 95],
+      [980, 215, -490, 185, 62, 130], [-760, 184, 410, 135, 50, 100], [260, 168, 120, 145, 52, 105],
     ];
     for (let h = 0; h < heroClouds.length; h++) {
       const hc = heroClouds[h];
       addCumulusCluster(hc[0], hc[1], hc[2], hc[3], hc[4], hc[5], 10, 1.0, 4.8 + h * 0.4, 0.92);
     }
     for (let i = 0; i < 38; i++) {
-      const x = M.lerp(-2200, 2200, rand());
-      const z = M.lerp(-1700, 1700, rand());
-      const y = 158 + rand() * 115;
-      addCumulusCluster(x, y, z, 145 + rand() * 125, 58 + rand() * 40, 120 + rand() * 100, 9, 1.0, 5.2 + rand() * 3.4, 0.86);
+      addCumulusCluster(M.lerp(-2200, 2200, rand()), 158 + rand() * 115, M.lerp(-1700, 1700, rand()), 145 + rand() * 125, 58 + rand() * 40, 120 + rand() * 100, 9, 1.0, 5.2 + rand() * 3.4, 0.86);
     }
 
-    // Tier 2: High sunlit / moonlit stratocumulus & lenticular ridge banners framing distant peaks.
+    // Tier 2: High stratocumulus & lenticular ridge banners.
     for (let i = 0; i < 22; i++) {
-      const x = M.lerp(-2600, 2500, rand());
-      const z = M.lerp(-2100, 2100, rand());
-      const y = 315 + rand() * 115;
-      addCumulusCluster(x, y, z, 230 + rand() * 170, 52 + rand() * 34, 140 + rand() * 120, 7, 2.0, 7.5 + rand() * 4.0, 0.72);
+      addCumulusCluster(M.lerp(-2600, 2500, rand()), 315 + rand() * 115, M.lerp(-2100, 2100, rand()), 230 + rand() * 170, 52 + rand() * 34, 140 + rand() * 120, 7, 2.0, 7.5 + rand() * 4.0, 0.72);
     }
 
     return { vertices: new Float32Array(data), vertexCount: data.length / 11 };
